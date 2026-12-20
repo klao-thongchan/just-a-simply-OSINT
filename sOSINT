@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+if [ -L "$0" ]; then
+    target=$(readlink "$0")
+    case "$target" in /*) ;; *) target="$(dirname "$0")/$target";; esac
+else
+    target=$0
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$target")" && pwd)
+exec python3 "$root/watchboard.py" "$@"
