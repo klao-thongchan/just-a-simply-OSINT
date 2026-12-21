@@ -113,20 +113,112 @@ class TestAirQualityAndHermes(unittest.TestCase):
                 self.stdout = out
 
         with patch("feeds.subprocess.run", return_value=FakeProc(0, "  state = running\n")):
-            self.assertEqual(feeds.gateway_status(), "Local gateway running")
+            self.assertIs(feeds.gateway_status(), feeds.HermesStatus.RUNNING)
         with patch("feeds.subprocess.run", return_value=FakeProc(0, "  state = not running\n")):
-            self.assertEqual(feeds.gateway_status(), "Local gateway not running")
+            self.assertIs(feeds.gateway_status(), feeds.HermesStatus.NOT_RUNNING)
         with patch("feeds.subprocess.run", return_value=FakeProc(1, "")):
-            self.assertEqual(feeds.gateway_status(), "Local gateway status unavailable")
+            self.assertIs(feeds.gateway_status(), feeds.HermesStatus.UNAVAILABLE)
 
         state = WatchboardState(version="0.1.0", station_id="50t", now=self.now)
         state.hermes = PanelState(
-            data="Local gateway running",
+            data=feeds.HermesStatus.RUNNING,
             updated_at=self.now,
             failed=False,
             checking=False,
         )
         self.assertIn("local service only", render_plain(state))
+
+    def test_obsidian_failure_preserves_last_valid_data_and_marks_stale(self):
+        summary = feeds.ObsidianSummary(
+            vault_name="demo",
+            vault_path="/tmp/demo",
+            total_notes=5,
+            activity_7d=(0, 1, 0, 2, 0, 1, 1),
+            recent_notes=(("Note A", "1h ago"),),
+            tasks=(),
+            resurfaced_title="Note A",
+            resurfaced_age="1h ago",
+            resurfaced_excerpt="Excerpt text for testing stale obsidian handling.",
+            status="ok",
+        )
+        state = WatchboardState(version="0.2.0", station_id="50t", now=self.now)
+        watchboard._apply_result(state, "obsidian", summary, self.now)
+        watchboard._apply_result(state, "obsidian", None, self.now)
+        self.assertIs(state.obsidian.data, summary)
+        self.assertTrue(state.obsidian.failed)
+        self.assertIn("STALE", render_plain(state))
+
+    def test_hermes_none_at_startup_renders_unavailable_not_checking(self):
+        state = WatchboardState(version="0.2.0", station_id="50t", now=self.now)
+        watchboard._apply_result(state, "hermes", None, self.now)
+        self.assertTrue(state.hermes.failed)
+        plain = render_plain(state)
+        self.assertIn("Local gateway status unavailable", plain)
+        self.assertNotIn("HERMES  Checking…", plain)
+
+    def test_hermes_failure_preserves_last_valid_status(self):
+        state = WatchboardState(version="0.2.0", station_id="50t", now=self.now)
+        watchboard._apply_result(state, "hermes", feeds.HermesStatus.RUNNING, self.now)
+        watchboard._apply_result(state, "hermes", None, self.now)
+        self.assertIs(state.hermes.data, feeds.HermesStatus.RUNNING)
+        self.assertTrue(state.hermes.failed)
+
+    def test_hung_job_expires_and_does_not_block_due_refresh(self):
+        state = WatchboardState(version="0.2.0", station_id="50t", now=self.now)
+        valid_egress = feeds.EgressInfo("203.0.113.10", "AS64512", "Example ISP", "Bangkok", "TH", "api.ip.sb")
+        state.egress = PanelState(data=valid_egress, updated_at=self.now, failed=False, checking=True)
+        state.syncing = True
+        pending = {"egress": 0.0}
+
+        # Not expired at t=20
+        expired = watchboard._expire_timed_out_jobs(state, pending, now_mono=20.0, timeout_secs=30.0)
+        self.assertEqual(expired, [])
+        self.assertIn("egress", pending)
+        self.assertTrue(state.egress.checking)
+        self.assertTrue(state.syncing)
+
+        # _next_wait_secs wakes for upcoming job timeout even while pending is non-empty
+        wait_timeout = watchboard._next_wait_secs(
+            now_dt=self.now.replace(second=0, microsecond=0),
+            now_mono=20.0,
+            due=900.0,
+            pending=pending,
+            timeout_secs=30.0,
+        )
+        self.assertAlmostEqual(wait_timeout, 10.0, delta=0.1)
+
+        # _next_wait_secs wakes for upcoming due time even while pending is non-empty
+        wait_due = watchboard._next_wait_secs(
+            now_dt=self.now.replace(second=0, microsecond=0),
+            now_mono=20.0,
+            due=25.0,
+            pending=pending,
+            timeout_secs=30.0,
+        )
+        self.assertAlmostEqual(wait_due, 5.0, delta=0.1)
+
+        # Never returns < 0.05 (no busy-spin)
+        wait_floor = watchboard._next_wait_secs(
+            now_dt=self.now.replace(second=59, microsecond=990000),
+            now_mono=50.0,
+            due=10.0,
+            pending=pending,
+            timeout_secs=30.0,
+        )
+        self.assertGreaterEqual(wait_floor, 0.05)
+
+        # Expired at t=35: removes from pending, marks failed, preserves data, clears syncing
+        expired = watchboard._expire_timed_out_jobs(state, pending, now_mono=35.0, timeout_secs=30.0)
+        self.assertEqual(expired, ["egress"])
+        self.assertEqual(pending, {})
+        self.assertFalse(state.egress.checking)
+        self.assertTrue(state.egress.failed)
+        self.assertIs(state.egress.data, valid_egress)
+        self.assertFalse(state.syncing)
+
+    def test_readonly_subprocess_allowlist_rejects_disallowed_command(self):
+        with self.assertRaises(ValueError):
+            feeds._run_readonly(["/bin/launchctl", "kickstart", "gui/501/ai.hermes.gateway"])
 
 
 class TestObsidianScanner(unittest.TestCase):
@@ -385,7 +477,7 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
             updated_at=now,
             checking=False,
         )
-        state.hermes = PanelState(data="Local gateway running", updated_at=now, checking=False)
+        state.hermes = PanelState(data=feeds.HermesStatus.RUNNING, updated_at=now, checking=False)
         state.host = PanelState(
             data=feeds.HostLocal((1.7, 1.8, 1.5), "4d, 19:17", 77, 217.0, "14.4/24G (60%)", 14, "macOS 15.2 · arm64 · 14c", "AC Power · 100% charged"),
             updated_at=now,

@@ -16,6 +16,8 @@ import time
 
 from feeds import (
     BKK,
+    VERSION,
+    HermesStatus,
     ObsidianSummary,
     Reading,
     check_host_local,
@@ -45,21 +47,11 @@ from layout import (
 )
 
 
-def _load_version() -> str:
-    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "VERSION")
-    try:
-        with open(path, encoding="utf-8") as handle:
-            value = handle.read().strip()
-            return value if value else "0.0.0-dev"
-    except OSError:
-        return "0.0.0-dev"
-
-
-VERSION = _load_version()
 QUIT = {"/exit", "/quit"}
 REFRESH = {"/refresh"}
 NEXT = {"/next"}
 MACRO_CACHE_TTL = timedelta(hours=6)
+JOB_TIMEOUT_SECS = 30.0
 
 # IPS-friendly palettes on true black (xterm color 16 = #000000), all rendered with A_DIM.
 BRIGHTNESS_PALETTES = {
@@ -164,31 +156,55 @@ def _apply_result(state: WatchboardState, key: str, result: object, stamp: datet
     panel: PanelState = getattr(state, key)
     panel.checking = False
     panel.updated_at = stamp
+    if result is None:
+        panel.failed = True
+        return
     if key == "hermes":
         panel.data = result
-        panel.failed = result == "Local gateway status unavailable"
-    elif key == "obsidian":
-        panel.data = result
-        panel.failed = False
-    elif key == "air":
-        if isinstance(result, tuple) and len(result) == 2:
-            reading, stations = result
-            if reading is None:
-                panel.failed = True
-            else:
-                panel.data = reading
-                panel.failed = False
-                state.air_stations = tuple(stations) if stations else ()
-        elif result is None:
+        panel.failed = result is HermesStatus.UNAVAILABLE
+        return
+    if key == "air" and isinstance(result, tuple) and len(result) == 2:
+        reading, stations = result
+        if reading is None:
             panel.failed = True
         else:
-            panel.data = result
+            panel.data = reading
             panel.failed = False
-    elif result is None:
+            state.air_stations = tuple(stations) if stations else ()
+        return
+    panel.data = result
+    panel.failed = False
+
+
+def _expire_timed_out_jobs(
+    state: WatchboardState,
+    pending: dict[str, float],
+    now_mono: float,
+    timeout_secs: float = JOB_TIMEOUT_SECS,
+) -> list[str]:
+    expired = [key for key, started in pending.items() if (now_mono - started) >= timeout_secs]
+    for key in expired:
+        pending.pop(key, None)
+        panel: PanelState = getattr(state, key)
+        panel.checking = False
         panel.failed = True
-    else:
-        panel.data = result
-        panel.failed = False
+    if expired and not pending:
+        state.syncing = False
+    return expired
+
+
+def _next_wait_secs(
+    now_dt: datetime,
+    now_mono: float,
+    due: float,
+    pending: dict[str, float],
+    timeout_secs: float = JOB_TIMEOUT_SECS,
+) -> float:
+    secs_to_minute = 60.0 - (now_dt.second + now_dt.microsecond / 1_000_000.0) + 0.05
+    candidates = [secs_to_minute, due - now_mono]
+    if pending:
+        candidates.append(min((started + timeout_secs) - now_mono for started in pending.values()))
+    return max(0.05, min(candidates))
 
 
 def _wake(wake_fd: int | None) -> None:
@@ -200,13 +216,13 @@ def _wake(wake_fd: int | None) -> None:
         pass
 
 
-def _spawn_job(key: str, fn, output: queue.SimpleQueue, wake_fd: int | None = None) -> None:
+def _spawn_job(key: str, fn, output: queue.SimpleQueue, wake_fd: int | None = None, gen: int = 0) -> None:
     def runner():
         try:
             result = fn()
         except Exception:
             result = None
-        output.put((key, result, datetime.now(BKK)))
+        output.put((key, gen, result, datetime.now(BKK)))
         _wake(wake_fd)
 
     threading.Thread(target=runner, daemon=True).start()
@@ -291,11 +307,19 @@ def fullscreen(screen, args) -> None:
     )
 
     due = 0.0
-    pending: set[str] = set()
+    pending: dict[str, float] = {}
+    job_gen: dict[str, int] = {}
     command = ""
     last_frame = None
     last_minute = None
     dirty = True
+
+    def launch(key: str, fn) -> None:
+        gen = job_gen.get(key, 0) + 1
+        job_gen[key] = gen
+        pending[key] = time.monotonic()
+        getattr(state, key).checking = True
+        _spawn_job(key, fn, output, wake_fd=wake_w, gen=gen)
 
     def start_full_refresh(force: bool = False):
         nonlocal due, dirty
@@ -306,9 +330,7 @@ def fullscreen(screen, args) -> None:
         for key, fn in jobs.items():
             if key in pending:
                 continue
-            pending.add(key)
-            getattr(state, key).checking = True
-            _spawn_job(key, fn, output, wake_fd=wake_w)
+            launch(key, fn)
         due = time.monotonic() + args.interval * 60
         state.next_sync = now_dt + timedelta(minutes=args.interval)
         dirty = True
@@ -327,12 +349,16 @@ def fullscreen(screen, args) -> None:
                 dirty = True
 
             now_mono = time.monotonic()
-            if not pending and now_mono >= due:
+            if _expire_timed_out_jobs(state, pending, now_mono):
+                dirty = True
+            if now_mono >= due:
                 start_full_refresh(force=False)
 
             while not output.empty():
-                key, result, stamp = output.get_nowait()
-                pending.discard(key)
+                key, gen, result, stamp = output.get_nowait()
+                if gen != job_gen.get(key):
+                    continue
+                pending.pop(key, None)
                 _apply_result(state, key, result, stamp)
                 if not pending:
                     state.syncing = False
@@ -364,12 +390,8 @@ def fullscreen(screen, args) -> None:
                     last_frame = frame
                 dirty = False
 
-            # Sleep completely until input, worker completion, resize, next minute tick, or refresh due.
-            secs_to_minute = 60.0 - (now_dt.second + now_dt.microsecond / 1_000_000.0) + 0.05
-            wait_secs = max(0.05, secs_to_minute)
-            if not pending:
-                until_due = due - time.monotonic()
-                wait_secs = 0.0 if until_due <= 0 else min(wait_secs, until_due)
+            # Sleep completely until input, worker completion, resize, next minute tick, job timeout, or refresh due.
+            wait_secs = _next_wait_secs(now_dt, time.monotonic(), due, pending)
 
             try:
                 ready, _, _ = select.select([stdin_fd, wake_r], [], [], wait_secs)
@@ -400,22 +422,9 @@ def fullscreen(screen, args) -> None:
                         elif cmd in NEXT:
                             state.cycle += 1
                             if "obsidian" not in pending:
-                                pending.add("obsidian")
-                                _spawn_job(
-                                    "obsidian",
-                                    lambda c=state.cycle: _obsidian_job(vault_path, vault_disabled, c),
-                                    output,
-                                    wake_fd=wake_w,
-                                )
+                                launch("obsidian", lambda c=state.cycle: _obsidian_job(vault_path, vault_disabled, c))
                             if state.macro.data is None and "macro" not in pending:
-                                pending.add("macro")
-                                state.macro.checking = True
-                                _spawn_job(
-                                    "macro",
-                                    lambda: fetch_worldbank_all(version=VERSION),
-                                    output,
-                                    wake_fd=wake_w,
-                                )
+                                launch("macro", lambda: fetch_worldbank_all(version=VERSION))
                                 state.syncing = True
                     elif key == "\x04":
                         return
@@ -448,14 +457,7 @@ def run_once(args) -> str:
     )
     jobs = _panel_jobs(args, vault_path, vault_disabled, cycle=0, include_macro=True)
     for key, fn in jobs.items():
-        def runner(k=key, f=fn):
-            try:
-                res = f()
-            except Exception:
-                res = None
-            output.put((k, res, datetime.now(BKK)))
-
-        threading.Thread(target=runner, daemon=True).start()
+        _spawn_job(key, fn, output, wake_fd=None)
 
     remaining = len(jobs)
     deadline = time.monotonic() + 12.0
@@ -464,7 +466,7 @@ def run_once(args) -> str:
         if time.monotonic() >= deadline:
             break
         try:
-            key, result, stamp = output.get(timeout=timeout)
+            key, _gen, result, stamp = output.get(timeout=timeout)
         except queue.Empty:
             break
         _apply_result(state, key, result, stamp)

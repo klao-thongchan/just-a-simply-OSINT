@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+echo "==> Static checks (tools/check.py)"
+python3 "$root/tools/check.py"
+echo "==> Unit tests"
+python3 -m unittest discover -s "$root/tests" -v
+echo "==> All checks passed"

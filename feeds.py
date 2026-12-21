@@ -6,6 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 import json
 import math
 import os
@@ -19,6 +20,57 @@ import unicodedata
 from urllib.request import Request, urlopen
 
 BKK = timezone(timedelta(hours=7))
+
+
+def load_version() -> str:
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "VERSION")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            value = handle.read().strip()
+            return value if value else "0.0.0-dev"
+    except OSError:
+        return "0.0.0-dev"
+
+
+VERSION = load_version()
+
+
+class HermesStatus(Enum):
+    RUNNING = "Local gateway running"
+    NOT_RUNNING = "Local gateway not running"
+    UNAVAILABLE = "Local gateway status unavailable"
+
+
+_READONLY_COMMAND_PREFIXES: tuple[tuple[str, ...], ...] = (
+    ("/sbin/route", "-n", "get", "default"),
+    ("/usr/sbin/ipconfig", "getifaddr"),
+    ("/usr/sbin/scutil", "--dns"),
+    ("/usr/sbin/lsof", "-nP", "-iTCP"),
+    ("/bin/launchctl", "print"),
+    ("/usr/sbin/sysctl", "-n", "hw.memsize"),
+    ("/usr/bin/vm_stat",),
+    ("/usr/bin/pmset", "-g", "batt"),
+    ("/usr/bin/uptime",),
+)
+
+
+def _run_readonly(
+    argv: list[str] | tuple[str, ...],
+    timeout: float = 2.0,
+) -> subprocess.CompletedProcess[str] | None:
+    cmd = tuple(argv)
+    if not any(cmd[:len(prefix)] == prefix for prefix in _READONLY_COMMAND_PREFIXES):
+        raise ValueError(f"disallowed command: {argv!r}")
+    try:
+        return subprocess.run(
+            list(cmd),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 PCD_URL = "https://air4thai.pcd.go.th/services/getNewAQI_JSON.php"
 OPENMETEO_AQ_URL = (
@@ -249,7 +301,7 @@ def _safe_float(raw: object) -> float | None:
         return None
 
 
-def fetch_json(url: str, version: str = "0.1.0", timeout: int = 5, max_bytes: int = 2_000_000):
+def fetch_json(url: str, version: str = VERSION, timeout: int = 5, max_bytes: int = 2_000_000):
     req = Request(
         url,
         headers={"User-Agent": f"sOSINT/{version}", "Accept": "application/json"},
@@ -338,7 +390,7 @@ def is_old(reading: Reading, now: datetime) -> bool:
 
 def fetch_air_with_stations(
     station_id: str,
-    version: str = "0.1.0",
+    version: str = VERSION,
 ) -> tuple[Reading | None, tuple[tuple[str, str, float], ...]]:
     now = datetime.now(BKK)
     try:
@@ -357,7 +409,7 @@ def fetch_air_with_stations(
     return (None, ())
 
 
-def fetch_air(station_id: str, version: str = "0.1.0") -> Reading | None:
+def fetch_air(station_id: str, version: str = VERSION) -> Reading | None:
     reading, _ = fetch_air_with_stations(station_id, version=version)
     return reading
 
@@ -463,7 +515,7 @@ def parse_weather_and_trend(wx_data: dict | None, trend_data: dict | None) -> We
     )
 
 
-def fetch_weather_and_trend(version: str = "0.1.0") -> WeatherTrend | None:
+def fetch_weather_and_trend(version: str = VERSION) -> WeatherTrend | None:
     wx_data = trend_data = None
     try:
         wx_data = fetch_json(OPENMETEO_WX_URL, version=version, timeout=5)
@@ -754,7 +806,7 @@ def parse_fx(data: dict) -> FxData:
     )
 
 
-def fetch_fx(version: str = "0.1.0") -> FxData | None:
+def fetch_fx(version: str = VERSION) -> FxData | None:
     start = (datetime.now(timezone.utc) - timedelta(days=14)).strftime("%Y-%m-%d")
     url = f"{FRANKFURTER_BASE}/{start}..?from=USD&to=THB,EUR,GBP,SGD,AUD,CHF,JPY,KRW,CNY,MYR"
     try:
@@ -791,7 +843,7 @@ def parse_worldbank(data: object, indicator_id: str, label: str, unit: str) -> M
     )
 
 
-def fetch_worldbank(cycle: int = 0, version: str = "0.1.0") -> MacroData | None:
+def fetch_worldbank(cycle: int = 0, version: str = VERSION) -> MacroData | None:
     code, label, unit = WORLDBANK_INDICATORS[cycle % len(WORLDBANK_INDICATORS)]
     url = f"{WORLDBANK_BASE}/{code}?format=json&per_page=12"
     try:
@@ -800,7 +852,7 @@ def fetch_worldbank(cycle: int = 0, version: str = "0.1.0") -> MacroData | None:
         return None
 
 
-def fetch_worldbank_all(version: str = "0.1.0") -> tuple[MacroData, ...] | None:
+def fetch_worldbank_all(version: str = VERSION) -> tuple[MacroData, ...] | None:
     def _one(spec: tuple[str, str, str]) -> MacroData | None:
         code, label, unit = spec
         url = f"{WORLDBANK_BASE}/{code}?format=json&per_page=12"
@@ -818,7 +870,7 @@ def fetch_worldbank_all(version: str = "0.1.0") -> tuple[MacroData, ...] | None:
                 val = future.result()
                 if val is not None:
                     results[code] = val
-            except Exception:
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
     ordered = [results[code] for code, _, _ in WORLDBANK_INDICATORS if code in results]
     return tuple(ordered) if ordered else None
@@ -874,7 +926,7 @@ def parse_wikipedia_featured(data: dict, date_label: str = "") -> WikiFeatured:
     )
 
 
-def fetch_wikipedia_featured(version: str = "0.1.0") -> WikiFeatured | None:
+def fetch_wikipedia_featured(version: str = VERSION) -> WikiFeatured | None:
     now_utc = datetime.now(timezone.utc)
     for days_back in (1, 0):
         target = now_utc - timedelta(days=days_back)
@@ -908,7 +960,7 @@ def parse_hn_item(data: object) -> tuple[str, int, int] | None:
     return (title, score, comments)
 
 
-def fetch_hn_top(version: str = "0.1.0", limit: int = 10) -> tuple[tuple[str, int, int], ...] | None:
+def fetch_hn_top(version: str = VERSION, limit: int = 10) -> tuple[tuple[str, int, int], ...] | None:
     try:
         ids = fetch_json(HN_TOP_URL, version=version, timeout=5)
     except (OSError, ValueError, TypeError):
@@ -928,7 +980,7 @@ def fetch_hn_top(version: str = "0.1.0", limit: int = 10) -> tuple[tuple[str, in
                 parsed = parse_hn_item(future.result())
                 if parsed:
                     results[item_id] = parsed
-            except Exception:
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
     ordered = [results[i] for i in target_ids[:limit] if i in results]
     return tuple(ordered) if ordered else None
@@ -965,7 +1017,7 @@ def parse_egress_ipinfo(data: dict) -> EgressInfo:
     return EgressInfo(ip=ip, asn=asn, org=org, city=city, country=country, source="ipinfo.io")
 
 
-def fetch_egress(version: str = "0.1.0") -> EgressInfo | None:
+def fetch_egress(version: str = VERSION) -> EgressInfo | None:
     for url, parser in ((IPSB_URL, parse_egress_ipsb), (IPINFO_URL, parse_egress_ipinfo)):
         try:
             return parser(fetch_json(url, version=version, timeout=5, max_bytes=200_000))
@@ -1025,55 +1077,28 @@ def check_network_local() -> NetworkLocal:
     gateway = "unknown"
     local_ip = ""
     dns_servers: list[str] = []
-    try:
-        res = subprocess.run(
-            ["/sbin/route", "-n", "get", "default"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        if res.returncode == 0:
-            m_if = re.search(r"^\s*interface:\s*(\S+)", res.stdout, re.M)
-            m_gw = re.search(r"^\s*gateway:\s*(\S+)", res.stdout, re.M)
-            if m_if:
-                iface = clean_text(m_if.group(1))
-            if m_gw:
-                gateway = clean_text(m_gw.group(1))
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    res = _run_readonly(["/sbin/route", "-n", "get", "default"], timeout=2)
+    if res is not None and res.returncode == 0:
+        m_if = re.search(r"^\s*interface:\s*(\S+)", res.stdout, re.M)
+        m_gw = re.search(r"^\s*gateway:\s*(\S+)", res.stdout, re.M)
+        if m_if:
+            iface = clean_text(m_if.group(1))
+        if m_gw:
+            gateway = clean_text(m_gw.group(1))
 
     if iface not in ("", "unknown"):
-        try:
-            res = subprocess.run(
-                ["/usr/sbin/ipconfig", "getifaddr", iface],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                timeout=1.5,
-            )
-            if res.returncode == 0:
-                local_ip = clean_text(res.stdout)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
+        res = _run_readonly(["/usr/sbin/ipconfig", "getifaddr", iface], timeout=1.5)
+        if res is not None and res.returncode == 0:
+            local_ip = clean_text(res.stdout)
 
-    try:
-        res = subprocess.run(
-            ["/usr/sbin/scutil", "--dns"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        if res.returncode == 0:
-            for m_ns in re.finditer(r"nameserver\[\d+\]\s*:\s*(\S+)", res.stdout):
-                ns = clean_text(m_ns.group(1))
-                if ns and ns not in dns_servers:
-                    dns_servers.append(ns)
-                if len(dns_servers) >= 3:
-                    break
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    res = _run_readonly(["/usr/sbin/scutil", "--dns"], timeout=2)
+    if res is not None and res.returncode == 0:
+        for m_ns in re.finditer(r"nameserver\[\d+\]\s*:\s*(\S+)", res.stdout):
+            ns = clean_text(m_ns.group(1))
+            if ns and ns not in dns_servers:
+                dns_servers.append(ns)
+            if len(dns_servers) >= 3:
+                break
 
     dns = dns_servers[0] if dns_servers else "unknown"
     # Only flag VPN when default route actually traverses a tunnel interface.
@@ -1084,18 +1109,9 @@ def check_network_local() -> NetworkLocal:
 
     tcp_listen = tcp_estab = None
     listen_ports: tuple[str, ...] = ()
-    try:
-        res = subprocess.run(
-            ["/usr/sbin/lsof", "-nP", "-iTCP"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        if res.returncode == 0 and res.stdout:
-            tcp_listen, tcp_estab, listen_ports = _parse_lsof_tcp(res.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    res = _run_readonly(["/usr/sbin/lsof", "-nP", "-iTCP"], timeout=2)
+    if res is not None and res.returncode == 0 and res.stdout:
+        tcp_listen, tcp_estab, listen_ports = _parse_lsof_tcp(res.stdout)
 
     return NetworkLocal(
         interface=iface,
@@ -1113,25 +1129,16 @@ def check_network_local() -> NetworkLocal:
     )
 
 
-def gateway_status() -> str:
+def gateway_status() -> HermesStatus:
     service = f"gui/{os.getuid()}/ai.hermes.gateway"
-    try:
-        result = subprocess.run(
-            ["/bin/launchctl", "print", service],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=3,
-        )
-        if result.returncode != 0:
-            return "Local gateway status unavailable"
-        if re.search(r"^\s*state\s*=\s*running\s*$", result.stdout, re.M):
-            return "Local gateway running"
-        if re.search(r"^\s*state\s*=", result.stdout, re.M):
-            return "Local gateway not running"
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return "Local gateway status unavailable"
+    result = _run_readonly(["/bin/launchctl", "print", service], timeout=3)
+    if result is None or result.returncode != 0:
+        return HermesStatus.UNAVAILABLE
+    if re.search(r"^\s*state\s*=\s*running\s*$", result.stdout, re.M):
+        return HermesStatus.RUNNING
+    if re.search(r"^\s*state\s*=", result.stdout, re.M):
+        return HermesStatus.NOT_RUNNING
+    return HermesStatus.UNAVAILABLE
 
 
 def _parse_uptime(output: str) -> str:
@@ -1144,22 +1151,10 @@ def _parse_uptime(output: str) -> str:
 
 
 def _mem_summary() -> str:
-    try:
-        total_res = subprocess.run(
-            ["/usr/sbin/sysctl", "-n", "hw.memsize"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        vm_res = subprocess.run(
-            ["/usr/bin/vm_stat"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        if total_res.returncode == 0 and vm_res.returncode == 0:
+    total_res = _run_readonly(["/usr/sbin/sysctl", "-n", "hw.memsize"], timeout=2)
+    vm_res = _run_readonly(["/usr/bin/vm_stat"], timeout=2)
+    if total_res is not None and vm_res is not None and total_res.returncode == 0 and vm_res.returncode == 0:
+        try:
             total_bytes = int(total_res.stdout.strip())
             m_page = re.search(r"page size of (\d+) bytes", vm_res.stdout)
             page_size = int(m_page.group(1)) if m_page else 16384
@@ -1177,8 +1172,8 @@ def _mem_summary() -> str:
             total_gb = total_bytes / (1024 ** 3)
             pct = int(round((used_gb / total_gb) * 100)) if total_gb > 0 else 0
             return f"{used_gb:.1f}/{total_gb:.0f}G ({pct}%)"
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        pass
+        except ValueError:
+            pass
     return "unavailable"
 
 
@@ -1196,31 +1191,22 @@ def _get_os_info() -> str:
 
 
 def _power_summary() -> str:
-    try:
-        res = subprocess.run(
-            ["/usr/bin/pmset", "-g", "batt"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=1.5,
-        )
-        if res.returncode != 0:
-            return ""
-        src_match = re.search(r"drawing from '([^']+)'", res.stdout)
-        src = src_match.group(1) if src_match else ""
-        pct_match = re.search(r"(\d+)%;\s*([^;]+)(?:;\s*([^\n]+?)\s*present)?", res.stdout)
-        if pct_match:
-            pct = pct_match.group(1)
-            state = clean_text(pct_match.group(2))
-            rem = clean_text(pct_match.group(3) or "")
-            if src and "AC" in src:
-                return f"AC Power · {pct}% {state}"
-            if rem and "0:00" not in rem and "no estimate" not in rem:
-                return f"{src or 'Battery'} · {pct}% ({rem})"
-            return f"{src or 'Battery'} · {pct}% {state}"
-        return clean_text(src)
-    except (OSError, subprocess.TimeoutExpired):
+    res = _run_readonly(["/usr/bin/pmset", "-g", "batt"], timeout=1.5)
+    if res is None or res.returncode != 0:
         return ""
+    src_match = re.search(r"drawing from '([^']+)'", res.stdout)
+    src = src_match.group(1) if src_match else ""
+    pct_match = re.search(r"(\d+)%;\s*([^;]+)(?:;\s*([^\n]+?)\s*present)?", res.stdout)
+    if pct_match:
+        pct = pct_match.group(1)
+        state = clean_text(pct_match.group(2))
+        rem = clean_text(pct_match.group(3) or "")
+        if src and "AC" in src:
+            return f"AC Power · {pct}% {state}"
+        if rem and "0:00" not in rem and "no estimate" not in rem:
+            return f"{src or 'Battery'} · {pct}% ({rem})"
+        return f"{src or 'Battery'} · {pct}% {state}"
+    return clean_text(src)
 
 
 def check_host_local() -> HostLocal:
@@ -1229,18 +1215,9 @@ def check_host_local() -> HostLocal:
     except OSError:
         load = (0.0, 0.0, 0.0)
     up_str = "unknown"
-    try:
-        res = subprocess.run(
-            ["/usr/bin/uptime"],
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=2,
-        )
-        if res.returncode == 0:
-            up_str = _parse_uptime(res.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+    res = _run_readonly(["/usr/bin/uptime"], timeout=2)
+    if res is not None and res.returncode == 0:
+        up_str = _parse_uptime(res.stdout)
     disk_pct = disk_free_gb = None
     try:
         usage = shutil.disk_usage("/")

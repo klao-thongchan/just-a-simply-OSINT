@@ -13,6 +13,7 @@ from feeds import (
     KNOWLEDGE_CARDS,
     EgressInfo,
     FxData,
+    HermesStatus,
     HostLocal,
     MacroData,
     NetworkLocal,
@@ -28,7 +29,7 @@ SPARK_BLOCKS = "▁▂▃▄▅▆▇█"
 try:
     TZ_TYO = ZoneInfo("Asia/Tokyo")
     TZ_NYC = ZoneInfo("America/New_York")
-except Exception:
+except (KeyError, OSError, ValueError):
     TZ_TYO = timezone(timedelta(hours=9))
     TZ_NYC = timezone(timedelta(hours=-5))
 
@@ -454,6 +455,8 @@ def _build_obsidian_panel(state: WatchboardState, content_w: int, content_h: int
             t_w = max(8, content_w - 2 - display_width(age_col))
             lines.append([("  ", "dim"), (pad_width(title, t_w), "dim"), (age_col, "muted")])
 
+    if obs.failed:
+        return ("OBSIDIAN VAULT · READ-ONLY", "STALE", "warn", lines)
     return ("OBSIDIAN VAULT · READ-ONLY", "", "border", lines)
 
 
@@ -599,7 +602,16 @@ def _build_network_node_panel(
     eg_st = state.egress
     eg: EgressInfo | None = eg_st.data if isinstance(eg_st.data, EgressInfo) else None
     nl: NetworkLocal | None = state.net_local.data if isinstance(state.net_local.data, NetworkLocal) else None
-    hermes_txt = state.hermes.data if isinstance(state.hermes.data, str) else "Checking…"
+    hermes_data = state.hermes.data
+    if isinstance(hermes_data, HermesStatus):
+        hermes_txt = hermes_data.value
+        hermes_style = "ok" if hermes_data is HermesStatus.RUNNING and not state.hermes.failed else "warn"
+    elif state.hermes.failed:
+        hermes_txt = HermesStatus.UNAVAILABLE.value
+        hermes_style = "warn"
+    else:
+        hermes_txt = "Checking…"
+        hermes_style = "muted"
     host: HostLocal | None = state.host.data if isinstance(state.host.data, HostLocal) else None
     tag, tag_style = _panel_tag([eg_st])
     lines: list[StyledLine] = []
@@ -648,9 +660,6 @@ def _build_network_node_panel(
     if len(lines) + 2 <= content_h:
         lines.append(_line("─" * content_w, "border"))
 
-    hermes_style = "ok" if "running" in hermes_txt and "not" not in hermes_txt else (
-        "warn" if "not running" in hermes_txt or "unavailable" in hermes_txt else "muted"
-    )
     if len(lines) < content_h:
         lines.append([("HERMES  ", "muted"), (hermes_txt, hermes_style)])
     if len(lines) < content_h:
