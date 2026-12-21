@@ -1,6 +1,6 @@
-# just-a-simply-OSINT v0.1.0
+# just-a-simply-OSINT v0.2.0
 
-![Version](https://img.shields.io/badge/version-0.1.0-informational)
+![Version](https://img.shields.io/badge/version-0.2.0-informational)
 
 A quiet, read-only, IPS-friendly Bangkok terminal watchboard — no Python dependencies, API keys, accounts, or AI calls.
 
