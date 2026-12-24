@@ -1,0 +1,35 @@
+sOSINT v0.0.0-fixture  /  BANGKOK WATCHBOARD             Mon 21 Dec 16:00 ICT  │  09:00 UTC  │  18:00 TYO  │  04:00 NYC
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+┌─ BANGKOK AIR & ENV ─────────────────────── SYNCING ┐ ┌─ OBSIDIAN VAULT · READ-ONLY ──────────────────────── SYNCING ┐
+│ PM2.5   Checking…                                  │ │ Scanning local vault…                                        │
+│                                                    │ │                                                              │
+│ ENV     Checking weather & trend…                  │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+┌─ DATA & STATISTICS ─────────────────────── SYNCING ┐ ┌─ WORLD RESEARCH PULSE ────────────────────────────── SYNCING ┐
+│ FX THB  Fetching FX rates…                         │ │ [WIKI] Fetching Wikipedia most-read…                         │
+│ ────────────────────────────────────────────────── │ │ ──────────────────────────────────────────────────────────── │
+│ THAILAND MACRO (World Bank Open Data · 6h cache)   │ │ [HN]   Fetching Hacker News top stories…                     │
+│   Fetching World Bank indicators…                  │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+│                                                    │ │                                                              │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+┌─ NETWORK, EGRESS & LOCAL NODE ──────────── SYNCING ┐ ┌─ KNOWLEDGE & REFERENCE ──────────────────────────────────────┐
+│ Egress  Checking egress IP…                        │ │ [WIKI]  Fetching featured article…                           │
+│ Route   Checking local network…                    │ │                                                              │
+│ ────────────────────────────────────────────────── │ │ [REF]   BGP FSM                                              │
+│ HERMES  Checking…                                  │ │         Idle → Connect → Active → OpenSent → OpenConfirm →   │
+│         local service only                         │ │         Established. Stuck in Active usually means TCP/179   │
+│                                                    │ │         reachability or ASN mismatch.                        │
+│                                                    │ │ [REF]   CIDR Quick Ref                                       │
+│                                                    │ │         /24 = 256 IPs (254 usable) · /26 = 64 · /27 = 32 ·   │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+/exit  /quit  /refresh  /next                                                                                  syncing…

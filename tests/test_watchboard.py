@@ -2,8 +2,11 @@
 """Offline fixture unit tests for sOSINT feeds, layout, and watchboard."""
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime, timedelta
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -165,7 +168,7 @@ class TestAirQualityAndHermes(unittest.TestCase):
 
     def test_hung_job_expires_and_does_not_block_due_refresh(self):
         state = WatchboardState(version="0.2.0", station_id="50t", now=self.now)
-        valid_egress = feeds.EgressInfo("203.0.113.10", "AS64512", "Example ISP", "Bangkok", "TH", "api.ip.sb")
+        valid_egress = feeds.EgressInfo("203.0.113.10", "AS64512", "Example ISP", "Example City", "ZZ", "api.ip.sb")
         state.egress = PanelState(data=valid_egress, updated_at=self.now, failed=False, checking=True)
         state.syncing = True
         pending = {"egress": 0.0}
@@ -253,6 +256,9 @@ class TestObsidianScanner(unittest.TestCase):
                     "Created date: 2026-12-10\n"
                     "Partition tolerance is mandatory in distributed WAN systems.\n"
                 )
+            # Freeze both fixture mtimes to the test clock.
+            daily_ts = now.timestamp()
+            os.utime(daily, (daily_ts, daily_ts))
             old_ts = (now - timedelta(days=3)).timestamp()
             os.utime(note2, (old_ts, old_ts))
 
@@ -356,23 +362,15 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         )
         self.assertIsNone(feeds.parse_hn_item({"type": "story", "title": "Gone", "deleted": True}))
 
-    def test_parse_egress_and_netstat(self):
+    def test_parse_egress_and_lsof(self):
         ipsb = feeds.parse_egress_ipsb(
-            {"ip": "203.0.113.1", "asn": 133481, "asn_organization": "AIS Fibre", "city": "Bangkok", "country_code": "TH"}
+            {"ip": "203.0.113.1", "asn": 64512, "asn_organization": "Example ISP", "city": "Example City", "country_code": "ZZ"}
         )
-        self.assertEqual(ipsb.asn, "AS133481")
+        self.assertEqual(ipsb.asn, "AS64512")
         ipinfo = feeds.parse_egress_ipinfo(
-            {"ip": "203.0.113.2", "org": "AS131090 True Internet", "city": "Bangkok", "country": "TH"}
+            {"ip": "203.0.113.2", "org": "AS64513 Example Transit", "city": "Example City", "country": "ZZ"}
         )
-        self.assertEqual(ipinfo.asn, "AS131090")
-
-        sample = (
-            "tcp4 0 0 127.0.0.1.8080 *.* LISTEN\n"
-            "tcp4 0 0 *.5000 *.* LISTEN\n"
-            "tcp4 0 0 192.168.1.5.54321 1.1.1.1.443 ESTABLISHED\n"
-        )
-        listen, estab, ports = feeds._parse_netstat_tcp(sample)
-        self.assertEqual((listen, estab, ports), (2, 1, (":5000", ":8080")))
+        self.assertEqual(ipinfo.asn, "AS64513")
 
         lsof_sample = (
             "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
@@ -394,7 +392,6 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         state.weather = PanelState(
             data=feeds.WeatherTrend(
                 29.7, 50.0, 10.2,
-                tuple(float(i + 5) for i in range(24)),
                 feels_like_c=31.1, pressure_hpa=1012.0, cloud_pct=37.0, uv_index=1.8,
                 sunrise="06:36", sunset="17:55",
                 forecast_days=(("Tue 22 Dec", 24.0, 33.0, 10, 8.0), ("Wed 23 Dec", 23.0, 31.0, 35, 7.0)),
@@ -407,13 +404,13 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         )
         state.obsidian = PanelState(
             data=feeds.ObsidianSummary(
-                vault_name="sundayhalfob",
+                vault_name="Example Vault",
                 vault_path="/tmp/vault",
-                total_notes=2013,
+                total_notes=1234,
                 activity_7d=(1, 0, 3, 2, 5, 1, 4),
                 recent_notes=tuple((f"Note {i}", f"{i}h ago") for i in range(1, 9)),
-                tasks=("Review homelab", "Check DNS records"),
-                resurfaced_title="Bangkok Notes",
+                tasks=("Example task A", "Example task B"),
+                resurfaced_title="Example Note",
                 resurfaced_age="5d ago",
                 resurfaced_excerpt="Quiet terminal watchboard with unicode ทดสอบ text for IPS display.",
                 status="ok",
@@ -427,8 +424,6 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         state.fx = PanelState(
             data=feeds.FxData(
                 date="2026-12-18",
-                usd_thb=34.2, eur_thb=36.6, jpy100_thb=21.2, sgd_thb=26.3,
-                usd_thb_series=(34.0, 34.1, 34.2),
                 pairs=tuple((lbl, 34.0 + i, 0.5 - i * 0.1, (34.0, 34.2, 34.4)) for i, lbl in enumerate(
                     ("USD", "EUR", "GBP", "SGD", "AUD", "CHF", "100 JPY", "1000 KRW", "CNY", "MYR")
                 )),
@@ -464,14 +459,14 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
             checking=False,
         )
         state.egress = PanelState(
-            data=feeds.EgressInfo("2405:9800::1", "AS133481", "AIS Fibre", "Bangkok", "TH", "api.ip.sb"),
+            data=feeds.EgressInfo("2001:db8:1234:5678:9abc:def0:1234:5678", "AS64512", "Example ISP", "Example City", "ZZ", "api.ip.sb"),
             updated_at=now,
             checking=False,
         )
         state.net_local = PanelState(
             data=feeds.NetworkLocal(
-                "en0", "192.168.1.1", "1.1.1.1", False, 10, 12,
-                local_ip="192.168.1.103", dns_servers=("1.1.1.1", "8.8.8.8"),
+                "en0", "192.0.2.1", "192.0.2.53", False, 10, 12,
+                local_ip="192.0.2.103", dns_servers=("192.0.2.53", "198.51.100.53"),
                 lat_9999_ms=15, tcp_listen=23, tcp_estab=79, listen_ports=(":5000", ":8080"),
             ),
             updated_at=now,
@@ -479,7 +474,7 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         )
         state.hermes = PanelState(data=feeds.HermesStatus.RUNNING, updated_at=now, checking=False)
         state.host = PanelState(
-            data=feeds.HostLocal((1.7, 1.8, 1.5), "4d, 19:17", 77, 217.0, "14.4/24G (60%)", 14, "macOS 15.2 · arm64 · 14c", "AC Power · 100% charged"),
+            data=feeds.HostLocal((0.4, 0.5, 0.6), "2d, 03:15", 50, 128.0, "8.0/16G (50%)", 8, "macOS example · arm64 · 8c", "AC Power · 80% charged"),
             updated_at=now,
             checking=False,
         )
@@ -518,6 +513,31 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         self.assertEqual(len(s), 5)
         self.assertEqual(s[0], "▁")
         self.assertEqual(s[-1], "█")
+
+    def test_feed_registry_matches_state_and_fixtures(self):
+        from tools import fixtures
+
+        registry_keys = [spec.key for spec in watchboard.FEED_REGISTRY]
+        self.assertEqual(len(registry_keys), len(set(registry_keys)))
+        fresh = WatchboardState(version="0.0.0-test", station_id="50t", now=datetime(2026, 12, 21, 16, 0, tzinfo=feeds.BKK))
+        state_panel_keys = {
+            f.name for f in dataclasses.fields(WatchboardState) if isinstance(getattr(fresh, f.name), PanelState)
+        }
+        self.assertEqual(set(registry_keys), state_panel_keys)
+        self.assertEqual(set(registry_keys), set(fixtures.fixture_jobs("full").keys()))
+
+        repo_root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        proc = subprocess.run(
+            [sys.executable, os.path.join(repo_root, "tools", "drive.py"), "map"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for key in registry_keys:
+            self.assertIn(key, proc.stdout)
+        self.assertIn("BANGKOK AIR & ENV", proc.stdout)
+        self.assertIn("KNOWLEDGE & REFERENCE", proc.stdout)
 
 
 if __name__ == "__main__":

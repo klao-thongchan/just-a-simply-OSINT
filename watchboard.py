@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import curses
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 import os
 import queue
@@ -13,18 +14,16 @@ import signal
 import sys
 import threading
 import time
+from typing import Any, Callable
 
 from feeds import (
     BKK,
     VERSION,
     HermesStatus,
     ObsidianSummary,
-    Reading,
     check_host_local,
     check_network_local,
-    clean_text,
     discover_obsidian_vault,
-    fetch_air,
     fetch_air_with_stations,
     fetch_egress,
     fetch_fx,
@@ -33,11 +32,7 @@ from feeds import (
     fetch_wikipedia_featured,
     fetch_worldbank_all,
     gateway_status,
-    is_old,
-    measurement,
-    model_reading,
     scan_obsidian_vault,
-    station_reading,
 )
 from layout import (
     PanelState,
@@ -88,30 +83,8 @@ BRIGHTNESS_PALETTES = {
 }
 
 
-def safe_label(value: object) -> str:
-    return clean_text(value)
-
-
-def source_check(station_id: str) -> Reading | None:
-    return fetch_air(station_id, version=VERSION)
-
-
-def board(reading, failed, hermes, hermes_checked, now):
-    """Legacy single-block formatter preserved for compatibility."""
-    lines = [f"sOSINT v{VERSION}   /   BANGKOK", now.strftime("%a %d %b  %H:%M") + " ICT", ""]
-    if reading:
-        tag = " · STALE" if failed or is_old(reading, now) else ""
-        lines += [
-            f"PM2.5    {reading.value:g} µg/m³{tag}",
-            f"         {safe_label(reading.source)}",
-            f"         Reading {reading.timestamp:%d %b %H:%M} ICT",
-        ]
-    else:
-        lines += ["PM2.5    " + ("Unavailable" if failed else "Checking…"), "", ""]
-    lines += ["", f"HERMES   {hermes}"]
-    if hermes_checked:
-        lines.append(f"         Checked {hermes_checked:%H:%M} ICT · local service only")
-    return lines
+def _fixture_scenario() -> str | None:
+    return os.environ.get("SOSINT_FIXTURE", "").strip() or None
 
 
 def _resolve_vault(args) -> tuple[str | None, bool]:
@@ -128,42 +101,33 @@ def _obsidian_job(vault_path: str | None, disabled: bool, cycle: int) -> Obsidia
     return scan_obsidian_vault(vault_path, cycle=cycle)
 
 
-def _panel_jobs(
-    args,
-    vault_path: str | None,
-    vault_disabled: bool,
-    cycle: int,
-    include_macro: bool = True,
-) -> dict[str, object]:
-    jobs: dict[str, object] = {
-        "hermes": gateway_status,
-        "host": check_host_local,
-        "net_local": check_network_local,
-        "obsidian": lambda: _obsidian_job(vault_path, vault_disabled, cycle),
-        "air": lambda: fetch_air_with_stations(args.station, version=VERSION),
-        "weather": lambda: fetch_weather_and_trend(version=VERSION),
-        "fx": lambda: fetch_fx(version=VERSION),
-        "wiki": lambda: fetch_wikipedia_featured(version=VERSION),
-        "hn": lambda: fetch_hn_top(version=VERSION, limit=10),
-        "egress": lambda: fetch_egress(version=VERSION),
-    }
-    if include_macro:
-        jobs["macro"] = lambda: fetch_worldbank_all(version=VERSION)
-    return jobs
+@dataclass(frozen=True)
+class FeedContext:
+    station_id: str
+    vault_path: str | None
+    vault_disabled: bool
+    cycle: int
+    version: str = VERSION
 
 
-def _apply_result(state: WatchboardState, key: str, result: object, stamp: datetime) -> None:
-    panel: PanelState = getattr(state, key)
-    panel.checking = False
-    panel.updated_at = stamp
-    if result is None:
-        panel.failed = True
-        return
-    if key == "hermes":
-        panel.data = result
-        panel.failed = result is HermesStatus.UNAVAILABLE
-        return
-    if key == "air" and isinstance(result, tuple) and len(result) == 2:
+@dataclass(frozen=True)
+class FeedSpec:
+    key: str
+    panel: str
+    fetch: Callable[[FeedContext], object]
+    ttl: timedelta | None = None
+    rotate_on_next: bool = False
+    retry_if_missing_on_next: bool = False
+    apply: Callable[[WatchboardState, PanelState[Any], object], None] | None = None
+
+
+def _apply_hermes(_state: WatchboardState, panel: PanelState[Any], result: object) -> None:
+    panel.data = result
+    panel.failed = result is HermesStatus.UNAVAILABLE
+
+
+def _apply_air(state: WatchboardState, panel: PanelState[Any], result: object) -> None:
+    if isinstance(result, tuple) and len(result) == 2:
         reading, stations = result
         if reading is None:
             panel.failed = True
@@ -171,6 +135,97 @@ def _apply_result(state: WatchboardState, key: str, result: object, stamp: datet
             panel.data = reading
             panel.failed = False
             state.air_stations = tuple(stations) if stations else ()
+        return
+    panel.data = result
+    panel.failed = False
+
+
+FEED_REGISTRY: tuple[FeedSpec, ...] = (
+    FeedSpec("hermes", "NETWORK, EGRESS & LOCAL NODE", lambda _c: gateway_status(), apply=_apply_hermes),
+    FeedSpec("host", "NETWORK, EGRESS & LOCAL NODE", lambda _c: check_host_local()),
+    FeedSpec("net_local", "NETWORK, EGRESS & LOCAL NODE", lambda _c: check_network_local()),
+    FeedSpec(
+        "obsidian",
+        "OBSIDIAN VAULT · READ-ONLY",
+        lambda c: _obsidian_job(c.vault_path, c.vault_disabled, c.cycle),
+        rotate_on_next=True,
+    ),
+    FeedSpec(
+        "air",
+        "BANGKOK AIR & ENV",
+        lambda c: fetch_air_with_stations(c.station_id, version=c.version),
+        apply=_apply_air,
+    ),
+    FeedSpec("weather", "BANGKOK AIR & ENV", lambda c: fetch_weather_and_trend(version=c.version)),
+    FeedSpec("fx", "DATA & STATISTICS", lambda c: fetch_fx(version=c.version)),
+    FeedSpec(
+        "wiki",
+        "WORLD RESEARCH PULSE / KNOWLEDGE & REFERENCE",
+        lambda c: fetch_wikipedia_featured(version=c.version),
+    ),
+    FeedSpec("hn", "WORLD RESEARCH PULSE", lambda c: fetch_hn_top(version=c.version, limit=10)),
+    FeedSpec("egress", "NETWORK, EGRESS & LOCAL NODE", lambda c: fetch_egress(version=c.version)),
+    FeedSpec(
+        "macro",
+        "DATA & STATISTICS",
+        lambda c: fetch_worldbank_all(version=c.version),
+        ttl=MACRO_CACHE_TTL,
+        retry_if_missing_on_next=True,
+    ),
+)
+FEED_BY_KEY: dict[str, FeedSpec] = {spec.key: spec for spec in FEED_REGISTRY}
+
+
+def _cache_fresh(panel: PanelState[Any], ttl: timedelta | None, now_dt: datetime) -> bool:
+    return (
+        ttl is not None
+        and panel.data is not None
+        and not panel.failed
+        and panel.updated_at is not None
+        and (now_dt - panel.updated_at) < ttl
+    )
+
+
+def _panel_jobs(
+    args,
+    vault_path: str | None,
+    vault_disabled: bool,
+    cycle: int,
+    *,
+    state: WatchboardState | None = None,
+    now_dt: datetime | None = None,
+    force: bool = True,
+) -> dict[str, Callable[[], object]]:
+    ctx = FeedContext(
+        station_id=args.station,
+        vault_path=vault_path,
+        vault_disabled=vault_disabled,
+        cycle=cycle,
+        version=VERSION,
+    )
+    jobs: dict[str, Callable[[], object]] = {}
+    for spec in FEED_REGISTRY:
+        if (
+            not force
+            and state is not None
+            and now_dt is not None
+            and _cache_fresh(getattr(state, spec.key), spec.ttl, now_dt)
+        ):
+            continue
+        jobs[spec.key] = lambda f=spec.fetch, c=ctx: f(c)
+    return jobs
+
+
+def _apply_result(state: WatchboardState, key: str, result: object, stamp: datetime) -> None:
+    spec = FEED_BY_KEY[key]
+    panel: PanelState[Any] = getattr(state, key)
+    panel.checking = False
+    panel.updated_at = stamp
+    if result is None:
+        panel.failed = True
+        return
+    if spec.apply is not None:
+        spec.apply(state, panel, result)
         return
     panel.data = result
     panel.failed = False
@@ -264,16 +319,6 @@ def _init_styles(screen, brightness: str = "low") -> dict[str, int]:
     return styles
 
 
-def _macro_cache_fresh(state: WatchboardState, now_dt: datetime) -> bool:
-    panel = state.macro
-    return (
-        panel.data is not None
-        and not panel.failed
-        and panel.updated_at is not None
-        and (now_dt - panel.updated_at) < MACRO_CACHE_TTL
-    )
-
-
 def fullscreen(screen, args) -> None:
     try:
         curses.curs_set(0)
@@ -298,15 +343,31 @@ def fullscreen(screen, args) -> None:
 
     signal.signal(signal.SIGWINCH, _on_winch)
 
-    vault_path, vault_disabled = _resolve_vault(args)
+    fixture = _fixture_scenario()
+    fixtures_mod = None
     output: queue.SimpleQueue = queue.SimpleQueue()
-    state = WatchboardState(
-        version=VERSION,
-        station_id=args.station,
-        now=datetime.now(BKK),
-    )
+    if fixture is not None:
+        from tools import fixtures as fixtures_mod
 
-    due = 0.0
+        vault_path, vault_disabled = (None, True)
+        state = fixtures_mod.build_state(fixture, version=VERSION, station_id=args.station)
+        if args.no_vault:
+            state.obsidian = PanelState(
+                data=_obsidian_job(None, True, 0),
+                updated_at=state.now,
+                failed=False,
+                checking=False,
+            )
+        due = time.monotonic() + args.interval * 60
+    else:
+        vault_path, vault_disabled = _resolve_vault(args)
+        state = WatchboardState(
+            version=VERSION,
+            station_id=args.station,
+            now=datetime.now(BKK),
+        )
+        due = 0.0
+
     pending: dict[str, float] = {}
     job_gen: dict[str, int] = {}
     command = ""
@@ -324,8 +385,24 @@ def fullscreen(screen, args) -> None:
     def start_full_refresh(force: bool = False):
         nonlocal due, dirty
         now_dt = datetime.now(BKK)
-        include_macro = force or not _macro_cache_fresh(state, now_dt)
-        jobs = _panel_jobs(args, vault_path, vault_disabled, state.cycle, include_macro=include_macro)
+        if fixture is not None and fixtures_mod is not None:
+            include_macro = force or not _cache_fresh(state.macro, FEED_BY_KEY["macro"].ttl, now_dt)
+            jobs = fixtures_mod.fixture_jobs(
+                fixture,
+                station_id=args.station,
+                cycle=state.cycle,
+                include_macro=include_macro,
+            )
+        else:
+            jobs = _panel_jobs(
+                args,
+                vault_path,
+                vault_disabled,
+                state.cycle,
+                state=state,
+                now_dt=now_dt,
+                force=force,
+            )
         state.syncing = True
         for key, fn in jobs.items():
             if key in pending:
@@ -421,11 +498,31 @@ def fullscreen(screen, args) -> None:
                             start_full_refresh(force=True)
                         elif cmd in NEXT:
                             state.cycle += 1
-                            if "obsidian" not in pending:
-                                launch("obsidian", lambda c=state.cycle: _obsidian_job(vault_path, vault_disabled, c))
-                            if state.macro.data is None and "macro" not in pending:
-                                launch("macro", lambda: fetch_worldbank_all(version=VERSION))
-                                state.syncing = True
+                            ctx = FeedContext(args.station, vault_path, vault_disabled, state.cycle, VERSION)
+                            fixture_next = (
+                                fixtures_mod.fixture_jobs(
+                                    fixture,
+                                    station_id=args.station,
+                                    cycle=state.cycle,
+                                    include_macro=True,
+                                )
+                                if fixture is not None and fixtures_mod is not None
+                                else None
+                            )
+                            for spec in FEED_REGISTRY:
+                                should_run = spec.rotate_on_next or (
+                                    spec.retry_if_missing_on_next and getattr(state, spec.key).data is None
+                                )
+                                if not should_run or spec.key in pending:
+                                    continue
+                                fn = (
+                                    fixture_next[spec.key]
+                                    if fixture_next is not None
+                                    else (lambda f=spec.fetch, c=ctx: f(c))
+                                )
+                                launch(spec.key, fn)
+                                if spec.retry_if_missing_on_next:
+                                    state.syncing = True
                     elif key == "\x04":
                         return
                     elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
@@ -448,6 +545,20 @@ def fullscreen(screen, args) -> None:
 
 
 def run_once(args) -> str:
+    fixture = _fixture_scenario()
+    if fixture is not None:
+        from tools import fixtures
+
+        state = fixtures.build_state(fixture, version=VERSION, station_id=args.station)
+        if args.no_vault:
+            state.obsidian = PanelState(
+                data=_obsidian_job(None, True, 0),
+                updated_at=state.now,
+                failed=False,
+                checking=False,
+            )
+        return render_plain(state)
+
     vault_path, vault_disabled = _resolve_vault(args)
     output: queue.SimpleQueue = queue.SimpleQueue()
     state = WatchboardState(
@@ -455,7 +566,7 @@ def run_once(args) -> str:
         station_id=args.station,
         now=datetime.now(BKK),
     )
-    jobs = _panel_jobs(args, vault_path, vault_disabled, cycle=0, include_macro=True)
+    jobs = _panel_jobs(args, vault_path, vault_disabled, cycle=0, force=True)
     for key, fn in jobs.items():
         _spawn_job(key, fn, output, wake_fd=None)
 
@@ -495,6 +606,14 @@ def main() -> None:
         parser.error("--interval must be 1–1440 minutes")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", args.station):
         parser.error("invalid Air4Thai station ID")
+    fixture = _fixture_scenario()
+    if fixture is not None:
+        from tools import fixtures
+
+        if fixture not in fixtures.SCENARIOS:
+            parser.error(
+                f"invalid SOSINT_FIXTURE {fixture!r}; expected one of: {', '.join(fixtures.SCENARIOS)}"
+            )
     if args.once:
         print(run_once(args))
         return

@@ -1,0 +1,24 @@
+sOSINT v0.0.0-fixture  /  BANGKOK WATCHBOARD          Mon 21 Dec 16:00 ICT
+──────────────────────────────────────────────────────────────────────────
+BANGKOK AIR & ENV · UNAVAIL                                               
+PM2.5   Unavailable                                                       
+                                                                          
+ENV     Weather / trend unavailable                                       
+                                                                          
+NETWORK, EGRESS & LOCAL NODE · UNAVAIL                                    
+Egress  Egress unavailable                                                
+Route   Checking local network…                                           
+──────────────────────────────────────────────────────────────────────────
+                                                                          
+DATA & STATISTICS · UNAVAIL                                               
+FX THB  FX rates unavailable                                              
+──────────────────────────────────────────────────────────────────────────
+THAILAND MACRO (World Bank Open Data · 6h cache)                          
+                                                                          
+OBSIDIAN VAULT · READ-ONLY · UNAVAIL                                      
+Vault status unavailable                                                  
+                                                                          
+WORLD RESEARCH PULSE · UNAVAIL                                            
+[WIKI] Wikipedia most-read unavailable                                    
+──────────────────────────────────────────────────────────────────────────
+/exit  /quit  /refresh  /next                                             

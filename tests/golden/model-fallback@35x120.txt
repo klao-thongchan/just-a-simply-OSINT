@@ -1,0 +1,35 @@
+sOSINT v0.0.0-fixture  /  BANGKOK WATCHBOARD             Mon 21 Dec 16:00 ICT  │  09:00 UTC  │  18:00 TYO  │  04:00 NYC
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+┌─ BANGKOK AIR & ENV ────────────────────────────────┐ ┌─ OBSIDIAN VAULT · READ-ONLY ─────────────────────────────────┐
+│ PM2.5   18.4 µg/m³   Reading 21 Dec 15:40 ICT      │ │ Vault   Example Vault · 1234 notes · ▂▁▅▄█▂▇ · 7d:16 30d:48  │
+│ Source  Open-Meteo / CAMS · model estimate, not a… │ │ Folders Daily(500) · Notes(400) · Archive(334)               │
+│ 24h -   ▁▂▂▃▃▄▄▅▅▆▆▇▇█  5–28 µg/m³ (CAMS past)     │ │ Tasks   [ ] Example task A                                   │
+│ 24h +   ▁▂▂▃▃▄▄▅▅▆▆▇▇█  8–31 µg/m³ (CAMS fcst)     │ │         [ ] Example task B                                   │
+│ CAMS    US AQI 85 · PM10 19.3 · O₃ 179 · NO₂ 11.2… │ │                                                              │
+│ ────────────────────────────────────────────────── │ │ Note    Example Note 1  (5d ago)                             │
+│ WEATHER 29.7°C (feels 31.1) · RH 50% · Wind 10 km… │ │         Quiet terminal watchboard with unicode ทดสอบ text    │
+│         1012 hPa · Cloud 37% · UV 1.8 · Sun 06:36… │ │         for IPS display.                                     │
+│                                                    │ │                                                              │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+┌─ DATA & STATISTICS ────────────────────────────────┐ ┌─ WORLD RESEARCH PULSE ───────────────────────────────────────┐
+│ FX vs THB  ECB ref 2026-12-18 · 10d change (Frank… │ │ [WIKI]  412k  Example Topic 0                                │
+│ USD       34.20  +0.5% ▁▁▂▃▄▄▆▆▇█                  │ │ [WIKI]  388k  Example Topic 1                                │
+│ EUR       36.60  -0.3% █▇▇▆▅▅▃▃▂▁                  │ │ [WIKI]  363k  Example Topic 2                                │
+│ GBP       43.75  +0.1% ▁▂▃▃▅▅▆▇▇█                  │ │ [WIKI]  339k  Example Topic 3                                │
+│ SGD       26.30  -0.1% █▆▆▆▄▃▃▂▁▁                  │ │ ──────────────────────────────────────────────────────────── │
+│ AUD       22.10  +0.8% ▁▂▃▃▄▆▆▆██                  │ │ [HN]   Ask HN: Very long technical title number…  299▲  712c │
+│ CHF       39.40  -0.6% ██▆▆▅▄▃▃▂▁                  │ │ [HN]   Example Engineering Note: Deterministic …  412▲ 1221c │
+│ ────────────────────────────────────────────────── │ │ [HN]   Show HN: Offline golden-frame verificati…  184▲   57c │
+│ THAILAND MACRO (World Bank Open Data · 6h cache)   │ │ [HN]   Example Protocol Postmortem: Handling st…  231▲   94c │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+┌─ NETWORK, EGRESS & LOCAL NODE ─────────────────────┐ ┌─ KNOWLEDGE & REFERENCE ──────────────────────────────────────┐
+│ Egress  2001:db8:1234:5678::1                      │ │ [WIKI]  Example Featured Article                             │
+│         AS64512 · Example ISP · Example City, ZZ   │ │         A concise synthetic encyclopedia extract used to     │
+│ Route   en0 (192.0.2.103) · gw 192.0.2.1 · direct  │ │         verify wrapping, alignment, and panel density across │
+│ DNS     192.0.2.53, 198.51.100.53                  │ │                                                              │
+│ Probe   1.1.1.1 10ms · 8.8.8.8 12ms · 9.9.9.9 15ms │ │ [OTD]   1968 · Example historical mission launched into      │
+│ Sockets TCP LISTEN 12 · ESTAB 34  [:5000, :8080]   │ │         lunar orbit.                                         │
+│ ────────────────────────────────────────────────── │ │                                                              │
+│ HERMES  Local gateway running                      │ │ [REF]   BGP FSM                                              │
+└────────────────────────────────────────────────────┘ └──────────────────────────────────────────────────────────────┘
+/exit  /quit  /refresh  /next                                                                       next sync 16:15 ICT

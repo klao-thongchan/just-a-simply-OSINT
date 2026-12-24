@@ -4,6 +4,24 @@
 
 A quiet, read-only, IPS-friendly Bangkok terminal watchboard — no Python dependencies, API keys, accounts, or AI calls.
 
+
+## Dashboard previews
+
+**Fullscreen layout (normal brightness)**
+
+![sOSINT fullscreen dashboard with illustrative data and hidden network identifiers](docs/screenshots/dashboard-normal.png)
+
+<details>
+<summary>Low brightness preview</summary>
+
+![sOSINT fullscreen dashboard in its low-brightness palette](docs/screenshots/dashboard-low.png)
+
+</details>
+
+Both 1800 × 1169 previews are rendered from the actual dashboard layout using offline synthetic fixtures, not captured from a live system. The only numerical IP addresses shown are the app's fixed public probe destinations (Cloudflare, Google and Quad9). Public/local egress addresses, gateways, DNS settings, listening ports, provider identifiers, host details and Obsidian content are hidden or synthetic.
+
+**Privacy note:** The live board can display network and vault details; do not publish raw screenshots without first removing sensitive information.
+
 ## What It Displays
 
 A responsive, high-density 6-panel grid (sized for fullscreen Warp on macOS, including 1800×1169 displays, with a compact single-column fallback for narrow terminals) on a true-black background with dimmed colors tuned for secondary IPS monitors:

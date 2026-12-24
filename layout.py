@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import math
+from typing import Generic, TypeVar
 import unicodedata
 from zoneinfo import ZoneInfo
 
@@ -36,11 +37,12 @@ except (KeyError, OSError, ValueError):
 # Styled span: (text, style_key) where style_key in {"dim", "border", "title", "ok", "warn", "muted", "spark"}
 Span = tuple[str, str]
 StyledLine = list[Span]
+T = TypeVar("T")
 
 
 @dataclass
-class PanelState:
-    data: object = None
+class PanelState(Generic[T]):
+    data: T | None = None
     updated_at: datetime | None = None
     failed: bool = False
     checking: bool = True
@@ -54,27 +56,23 @@ class WatchboardState:
     cycle: int = 0
     syncing: bool = False
     next_sync: datetime | None = None
-    air: PanelState = field(default_factory=PanelState)
+    air: PanelState[Reading] = field(default_factory=PanelState)
     air_stations: tuple[tuple[str, str, float], ...] = ()
-    weather: PanelState = field(default_factory=PanelState)
-    obsidian: PanelState = field(default_factory=PanelState)
-    fx: PanelState = field(default_factory=PanelState)
-    macro: PanelState = field(default_factory=PanelState)
-    wiki: PanelState = field(default_factory=PanelState)
-    hn: PanelState = field(default_factory=PanelState)
-    egress: PanelState = field(default_factory=PanelState)
-    net_local: PanelState = field(default_factory=PanelState)
-    hermes: PanelState = field(default_factory=PanelState)
-    host: PanelState = field(default_factory=PanelState)
+    weather: PanelState[WeatherTrend] = field(default_factory=PanelState)
+    obsidian: PanelState[ObsidianSummary] = field(default_factory=PanelState)
+    fx: PanelState[FxData] = field(default_factory=PanelState)
+    macro: PanelState[tuple[MacroData, ...]] = field(default_factory=PanelState)
+    wiki: PanelState[WikiFeatured] = field(default_factory=PanelState)
+    hn: PanelState[tuple[tuple[str, int, int], ...]] = field(default_factory=PanelState)
+    egress: PanelState[EgressInfo] = field(default_factory=PanelState)
+    net_local: PanelState[NetworkLocal] = field(default_factory=PanelState)
+    hermes: PanelState[HermesStatus] = field(default_factory=PanelState)
+    host: PanelState[HostLocal] = field(default_factory=PanelState)
 
 
 # ---------------------------------------------------------------------------
 # Unicode-safe display width helpers
 # ---------------------------------------------------------------------------
-
-def safe_text(value: object) -> str:
-    return clean_text(value)
-
 
 def char_width(ch: str) -> int:
     cat = unicodedata.category(ch)
@@ -119,7 +117,7 @@ def pad_width(text: str, target_w: int) -> str:
 def wrap_width(text: str, max_w: int, max_lines: int) -> list[str]:
     if max_w <= 0 or max_lines <= 0:
         return []
-    cleaned = safe_text(text)
+    cleaned = clean_text(text)
     if not cleaned:
         return []
     words = cleaned.split(" ")
@@ -215,7 +213,7 @@ def _render_box(
     inner_w = width - 2
     inner_h = height - 2
     content_w = max(1, inner_w - 2)
-    title_clean = truncate_width(safe_text(title), max(1, inner_w - 4), ellipsis=False)
+    title_clean = truncate_width(clean_text(title), max(1, inner_w - 4), ellipsis=False)
     tag_part = f" {status_tag} " if status_tag else ""
     left_seg = f"─ {title_clean} "
     used = display_width(left_seg) + display_width(tag_part)
@@ -279,7 +277,7 @@ def _build_air_panel(state: WatchboardState, content_w: int, content_h: int) -> 
         line1.append(("   ", "dim"))
         line1.append((f"Reading {reading.timestamp:%d %b %H:%M} ICT", "muted"))
         lines.append(line1)
-        lines.append([("Source  ", "muted"), (safe_text(reading.source), "dim")])
+        lines.append([("Source  ", "muted"), (clean_text(reading.source), "dim")])
     else:
         if air.failed:
             tag, tag_style = "UNAVAIL", "warn"
@@ -290,7 +288,7 @@ def _build_air_panel(state: WatchboardState, content_w: int, content_h: int) -> 
         lines.append(_line(""))
 
     if wdata is not None:
-        past_series = wdata.trend_past_pm25 or wdata.trend_pm25
+        past_series = wdata.trend_past_pm25
         fcst_series = wdata.trend_fcst_pm25
         sp_w = min(24, max(8, content_w - 36))
         if past_series and len(lines) < content_h:
@@ -479,25 +477,13 @@ def _format_fx_cell(label: str, rate: float, pct: float | None, series: tuple[fl
 def _build_stats_panel(state: WatchboardState, content_w: int, content_h: int) -> tuple[str, str, str, list[StyledLine]]:
     fx_st, macro_st = state.fx, state.macro
     fx: FxData | None = fx_st.data if isinstance(fx_st.data, FxData) else None
-    macro_raw = macro_st.data
-    macros: list[MacroData] = []
-    if isinstance(macro_raw, MacroData):
-        macros = [macro_raw]
-    elif isinstance(macro_raw, (list, tuple)):
-        macros = [m for m in macro_raw if isinstance(m, MacroData)]
+    macros: list[MacroData] = list(macro_st.data) if isinstance(macro_st.data, (list, tuple)) else []
     tag, tag_style = _panel_tag([fx_st, macro_st])
     lines: list[StyledLine] = []
 
     if fx is not None:
         lines.append([("FX vs THB  ", "muted"), (f"ECB ref {fx.date} · 10d change (Frankfurter)", "muted")])
         pairs = fx.pairs
-        if not pairs:
-            pairs = (
-                ("USD", fx.usd_thb, None, fx.usd_thb_series),
-                ("EUR", fx.eur_thb, None, ()),
-                ("100 JPY", fx.jpy100_thb, None, ()),
-                ("SGD", fx.sgd_thb, None, ()),
-            )
         if content_w >= 68 and len(pairs) >= 4:
             gap = 3
             col_w = (content_w - gap) // 2
@@ -742,6 +728,16 @@ def _build_knowledge_panel(
     return ("KNOWLEDGE & REFERENCE", "", "border", lines)
 
 
+PANEL_BUILDERS = (
+    ("BANGKOK AIR & ENV", "_build_air_panel", _build_air_panel),
+    ("OBSIDIAN VAULT · READ-ONLY", "_build_obsidian_panel", _build_obsidian_panel),
+    ("DATA & STATISTICS", "_build_stats_panel", _build_stats_panel),
+    ("WORLD RESEARCH PULSE", "_build_pulse_panel", _build_pulse_panel),
+    ("NETWORK, EGRESS & LOCAL NODE", "_build_network_node_panel", _build_network_node_panel),
+    ("KNOWLEDGE & REFERENCE", "_build_knowledge_panel", _build_knowledge_panel),
+)
+
+
 # ---------------------------------------------------------------------------
 # Full grid & plain-text renderers
 # ---------------------------------------------------------------------------
@@ -888,14 +884,7 @@ def render_plain(state: WatchboardState) -> str:
         _clocks_text(state.now),
         "",
     ]
-    for builder in (
-        _build_air_panel,
-        _build_obsidian_panel,
-        _build_stats_panel,
-        _build_pulse_panel,
-        _build_network_node_panel,
-        _build_knowledge_panel,
-    ):
+    for _, _, builder in PANEL_BUILDERS:
         title, tag, _, lines = builder(state, 96, 20)
         suffix = f" [{tag}]" if tag else ""
         sections.append(f"── {title}{suffix} ──")

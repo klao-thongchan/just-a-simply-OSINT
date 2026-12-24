@@ -1,0 +1,24 @@
+sOSINT v0.0.0-fixture  /  BANGKOK WATCHBOARD          Mon 21 Dec 16:00 ICT
+──────────────────────────────────────────────────────────────────────────
+BANGKOK AIR & ENV · STALE                                                 
+PM2.5   24.5 µg/m³ · STALE   Reading 21 Dec 12:00 ICT                     
+Source  Air4Thai 50t · Example Station, Bangkok                           
+24h -   ▁▁▂▂▂▃▃▃▃▄▄▄▅▅▅▆▆▆▆▇▇▇██  5–28 µg/m³ (CAMS past)                  
+                                                                          
+NETWORK, EGRESS & LOCAL NODE · STALE                                      
+Egress  2001:db8:1234:5678::1                                             
+        AS64512 · Example ISP · Example City, ZZ                          
+Route   en0 (192.0.2.103) · gw 192.0.2.1 · direct                         
+                                                                          
+DATA & STATISTICS · STALE                                                 
+FX vs THB  ECB ref 2026-12-18 · 10d change (Frankfurter)                  
+USD       34.20  +0.5% ▁▁▂▃▄▄▆▆▇█     CHF       39.40  -0.6% ██▆▆▅▄▃▃▂▁   
+EUR       36.60  -0.3% █▇▇▆▅▅▃▃▂▁     100 JPY   21.20  -1.2% █▆▆▆▄▃▃▂▁▁   
+                                                                          
+OBSIDIAN VAULT · READ-ONLY · STALE                                        
+Vault   Example Vault · 1234 notes · ▂▁▅▄█▂▇ · 7d:16 30d:48               
+Folders Daily(500) · Notes(400) · Archive(334)                            
+Tasks   [ ] Example task A                                                
+                                                                          
+WORLD RESEARCH PULSE · STALE                                              
+/exit  /quit  /refresh  /next                          next sync 16:15 ICT

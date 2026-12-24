@@ -183,8 +183,6 @@ class WeatherTrend:
     temperature_c: float | None
     humidity_pct: float | None
     wind_kmh: float | None
-    trend_pm25: tuple[float, ...]
-    trend_label: str = "CAMS 24h model trend"
     feels_like_c: float | None = None
     pressure_hpa: float | None = None
     cloud_pct: float | None = None
@@ -220,11 +218,6 @@ class ObsidianSummary:
 @dataclass(frozen=True)
 class FxData:
     date: str
-    usd_thb: float
-    eur_thb: float
-    jpy100_thb: float
-    sgd_thb: float
-    usd_thb_series: tuple[float, ...]
     pairs: tuple[tuple[str, float, float | None, tuple[float, ...]], ...] = ()
 
 
@@ -409,11 +402,6 @@ def fetch_air_with_stations(
     return (None, ())
 
 
-def fetch_air(station_id: str, version: str = VERSION) -> Reading | None:
-    reading, _ = fetch_air_with_stations(station_id, version=version)
-    return reading
-
-
 def _fmt_hhmm(iso_stamp: object) -> str:
     if not isinstance(iso_stamp, str) or not iso_stamp:
         return ""
@@ -498,7 +486,6 @@ def parse_weather_and_trend(wx_data: dict | None, trend_data: dict | None) -> We
         temperature_c=temp,
         humidity_pct=hum,
         wind_kmh=wind,
-        trend_pm25=tuple(past_vals),
         feels_like_c=feels,
         pressure_hpa=pressure,
         cloud_pct=cloud,
@@ -758,13 +745,9 @@ def parse_fx(data: dict) -> FxData:
     dates = sorted(rates_by_date.keys())
     latest_date = dates[-1]
     latest = rates_by_date[latest_date]
-    usd_thb = float(latest["THB"])
-    eur_thb = usd_thb / float(latest["EUR"])
-    jpy100_thb = (usd_thb / float(latest["JPY"])) * 100.0
-    sgd_thb = usd_thb / float(latest["SGD"])
-    for val in (usd_thb, eur_thb, jpy100_thb, sgd_thb):
-        if not math.isfinite(val) or val <= 0:
-            raise ValueError("invalid FX rate")
+    usd_thb = _safe_float(latest.get("THB")) if isinstance(latest, dict) else None
+    if usd_thb is None or usd_thb <= 0:
+        raise ValueError("invalid FX rate")
 
     def _series_for(code: str, scale: float) -> list[float]:
         pts: list[float] = []
@@ -785,7 +768,6 @@ def parse_fx(data: dict) -> FxData:
                         pts.append(val)
         return pts[-10:]
 
-    usd_series = tuple(_series_for("USD", 1.0))
     pairs: list[tuple[str, float, float | None, tuple[float, ...]]] = []
     for label, code, scale in FX_PAIR_SPECS:
         pts = _series_for(code, scale)
@@ -794,14 +776,11 @@ def parse_fx(data: dict) -> FxData:
         cur_val = pts[-1]
         pct = ((cur_val - pts[0]) / pts[0] * 100.0) if len(pts) >= 2 and pts[0] > 0 else None
         pairs.append((label, cur_val, pct, tuple(pts)))
+    if not pairs:
+        raise ValueError("invalid FX rate")
 
     return FxData(
         date=clean_text(latest_date),
-        usd_thb=usd_thb,
-        eur_thb=eur_thb,
-        jpy100_thb=jpy100_thb,
-        sgd_thb=sgd_thb,
-        usd_thb_series=usd_series,
         pairs=tuple(pairs),
     )
 
@@ -841,15 +820,6 @@ def parse_worldbank(data: object, indicator_id: str, label: str, unit: str) -> M
         latest_value=latest_value,
         series=tuple(val for _, val in points[-10:]),
     )
-
-
-def fetch_worldbank(cycle: int = 0, version: str = VERSION) -> MacroData | None:
-    code, label, unit = WORLDBANK_INDICATORS[cycle % len(WORLDBANK_INDICATORS)]
-    url = f"{WORLDBANK_BASE}/{code}?format=json&per_page=12"
-    try:
-        return parse_worldbank(fetch_json(url, version=version, timeout=6), code, label, unit)
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
 
 
 def fetch_worldbank_all(version: str = VERSION) -> tuple[MacroData, ...] | None:
@@ -1046,27 +1016,6 @@ def _parse_lsof_tcp(output: str) -> tuple[int, int, tuple[str, ...]]:
             if m_port:
                 ports.add(int(m_port.group(1)))
         elif "(ESTABLISHED)" in line:
-            estab += 1
-    top_ports = tuple(f":{p}" for p in sorted(ports)[:6])
-    return (listen, estab, top_ports)
-
-
-def _parse_netstat_tcp(output: str) -> tuple[int, int, tuple[str, ...]]:
-    listen = 0
-    estab = 0
-    ports: set[int] = set()
-    for line in output.splitlines():
-        if not line.startswith(("tcp4", "tcp6", "tcp ")):
-            continue
-        if "LISTEN" in line:
-            listen += 1
-            parts = line.split()
-            if len(parts) >= 4:
-                local_addr = parts[3]
-                m_port = re.search(r"\.(\d+)$", local_addr)
-                if m_port:
-                    ports.add(int(m_port.group(1)))
-        elif "ESTABLISHED" in line:
             estab += 1
     top_ports = tuple(f":{p}" for p in sorted(ports)[:6])
     return (listen, estab, top_ports)
