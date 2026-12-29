@@ -32,6 +32,10 @@ class TestPtyLifecycle(unittest.TestCase):
         self.assertEqual(check_pty_result(result), [], result)
         self.assertGreater(result["resized_output_bytes"], 0)
 
+    def test_pty_tab_toggles_brightness_cleanly(self):
+        result = run_pty_session(scenario="full", size=(60, 210), keys="\t\t\t/quit\r")
+        self.assertEqual(check_pty_result(result), [], result)
+
     def test_pty_idle_cpu_stays_minimal(self):
         result = run_pty_session(
             scenario="full",

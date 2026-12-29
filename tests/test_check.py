@@ -45,6 +45,17 @@ class TestStaticChecker(unittest.TestCase):
         ok = "import subprocess\ndef _run_readonly(argv):\n    return subprocess.run(argv)\n"
         self.assertEqual(check_source(ok, "feeds.py", runtime=True), [])
 
+        ok_watchboard = (
+            "import subprocess\ndef _run_macos_fullscreen_script(script):\n"
+            "    return subprocess.run(['/usr/bin/osascript', '-e', script])\n"
+        )
+        self.assertEqual(check_source(ok_watchboard, "watchboard.py", runtime=True), [])
+
+        bad_watchboard = "import subprocess\ndef other():\n    return subprocess.run(['ls'])\n"
+        self.assertTrue(
+            any("[subprocess-allowlist]" in v for v in check_source(bad_watchboard, "watchboard.py", runtime=True))
+        )
+
     def test_urlopen_outside_fetch_json_flagged(self):
         bad = "from urllib.request import urlopen\ndef other():\n    return urlopen('https://example.com')\n"
         violations = check_source(bad, "feeds.py", runtime=True)

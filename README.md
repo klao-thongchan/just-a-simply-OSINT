@@ -1,6 +1,6 @@
-# just-a-simply-OSINT v0.2.0
+# just-a-simply-OSINT v0.4.0
 
-![Version](https://img.shields.io/badge/version-0.2.0-informational)
+![Version](https://img.shields.io/badge/version-0.4.0-informational)
 
 A quiet, read-only, IPS-friendly Bangkok terminal watchboard — no Python dependencies, API keys, accounts, or AI calls.
 
@@ -70,6 +70,9 @@ Interactive commands (type and press Enter):
 - `/exit` or `/quit` — restore the terminal and return to the shell (`Ctrl+C` / `Ctrl+D` also exit)
 - `/refresh` — trigger an immediate full refresh (bypasses 6h macro cache)
 - `/next` — rotate the resurfaced Obsidian note, On This Day entries, and reference cards
+- `Tab` — cycle brightness preset live (`low` → `ultra` → `normal`)
+
+On macOS, launching `./sOSINT` interactively automatically enters native fullscreen and restores the window on `/exit`, `/quit`, `Ctrl+C`, or `Ctrl+D` (requires macOS Accessibility permission for your terminal app; skipped for `--once`, SSH sessions, or if already fullscreen).
 
 ## Options
 
@@ -106,4 +109,4 @@ python3 -m unittest discover -s tests -v
 ## Notes
 
 - Valid readings are kept in memory only; nothing is persisted by default.
-- Does not change macOS or display settings, keep the computer awake, install background jobs, or publish data.
+- Does not change macOS power or display settings, keep the computer awake, install background jobs, or publish data (interactive macOS runs only toggle the terminal window's fullscreen state on launch and exit).

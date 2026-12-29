@@ -139,7 +139,10 @@ class _Checker(ast.NodeVisitor):
         if self.runtime:
             func = node.func
             # Subprocess allowlist
-            if not self._in_fn("feeds.py", "_run_readonly"):
+            if not (
+                self._in_fn("feeds.py", "_run_readonly")
+                or self._in_fn("watchboard.py", "_run_macos_fullscreen_script")
+            ):
                 if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
                     if func.value.id in self._subprocess_aliases and func.attr in FORBIDDEN_SUBPROCESS_ATTRS:
                         self._add(

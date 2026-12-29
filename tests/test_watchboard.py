@@ -540,5 +540,100 @@ class TestExpandedParsersAndLayout(unittest.TestCase):
         self.assertIn("KNOWLEDGE & REFERENCE", proc.stdout)
 
 
+class TestMacosFullscreen(unittest.TestCase):
+    def test_should_auto_fullscreen_conditions(self):
+        with (
+            patch.object(watchboard.sys, "platform", "darwin"),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            self.assertTrue(watchboard._should_auto_fullscreen())
+
+        with (
+            patch.object(watchboard.sys, "platform", "linux"),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            self.assertFalse(watchboard._should_auto_fullscreen())
+
+        for env in (
+            {"SSH_CONNECTION": "1.2.3.4 12345 5.6.7.8 22"},
+            {"SSH_TTY": "/dev/ttys001"},
+            {"SOSINT_FIXTURE": "full"},
+        ):
+            with (
+                patch.object(watchboard.sys, "platform", "darwin"),
+                patch.dict(os.environ, env, clear=True),
+            ):
+                self.assertFalse(watchboard._should_auto_fullscreen(), env)
+
+    def test_enter_and_exit_macos_fullscreen_parsing_and_argv(self):
+        entered = subprocess.CompletedProcess([], 0, stdout="entered:Warp\n", stderr="")
+        with patch("watchboard._run_macos_fullscreen_script", return_value=entered):
+            self.assertEqual(watchboard._enter_macos_fullscreen(), "Warp")
+
+        unchanged = subprocess.CompletedProcess([], 0, stdout="unchanged\n", stderr="")
+        with patch("watchboard._run_macos_fullscreen_script", return_value=unchanged):
+            self.assertIsNone(watchboard._enter_macos_fullscreen())
+
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="not allowed")
+        with patch("watchboard._run_macos_fullscreen_script", return_value=failed):
+            self.assertIsNone(watchboard._enter_macos_fullscreen())
+
+        with patch("watchboard._run_macos_fullscreen_script", return_value=None):
+            self.assertIsNone(watchboard._enter_macos_fullscreen())
+
+        exited = subprocess.CompletedProcess([], 0, stdout="exited\n", stderr="")
+        with patch("watchboard._run_macos_fullscreen_script", return_value=exited) as mock_run:
+            self.assertTrue(watchboard._exit_macos_fullscreen("Warp"))
+            mock_run.assert_called_once_with(watchboard._MACOS_EXIT_FULLSCREEN_SCRIPT, "Warp")
+
+    def test_macos_fullscreen_guard_lifecycle(self):
+        with (
+            patch("watchboard._should_auto_fullscreen", return_value=True),
+            patch("watchboard._enter_macos_fullscreen", return_value="Warp") as mock_enter,
+            patch("watchboard._exit_macos_fullscreen") as mock_exit,
+        ):
+            with watchboard._macos_fullscreen_guard(enabled=True) as app:
+                self.assertEqual(app, "Warp")
+            mock_enter.assert_called_once()
+            mock_exit.assert_called_once_with("Warp")
+
+        with (
+            patch("watchboard._should_auto_fullscreen", return_value=True),
+            patch("watchboard._enter_macos_fullscreen", return_value="Terminal") as mock_enter,
+            patch("watchboard._exit_macos_fullscreen") as mock_exit,
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                with watchboard._macos_fullscreen_guard(enabled=True):
+                    raise KeyboardInterrupt
+            mock_enter.assert_called_once()
+            mock_exit.assert_called_once_with("Terminal")
+
+        with (
+            patch("watchboard._should_auto_fullscreen", return_value=True),
+            patch("watchboard._enter_macos_fullscreen", return_value=None) as mock_enter,
+            patch("watchboard._exit_macos_fullscreen") as mock_exit,
+        ):
+            with watchboard._macos_fullscreen_guard(enabled=True) as app:
+                self.assertIsNone(app)
+            mock_enter.assert_called_once()
+            mock_exit.assert_not_called()
+
+        with (
+            patch("watchboard._should_auto_fullscreen", return_value=True),
+            patch("watchboard._enter_macos_fullscreen") as mock_enter,
+            patch("watchboard._exit_macos_fullscreen") as mock_exit,
+        ):
+            with watchboard._macos_fullscreen_guard(enabled=False) as app:
+                self.assertIsNone(app)
+            mock_enter.assert_not_called()
+            mock_exit.assert_not_called()
+
+    def test_next_brightness_cycles_and_falls_back(self):
+        self.assertEqual(watchboard._next_brightness("low"), "ultra")
+        self.assertEqual(watchboard._next_brightness("ultra"), "normal")
+        self.assertEqual(watchboard._next_brightness("normal"), "low")
+        self.assertEqual(watchboard._next_brightness("unknown"), "low")
+
+
 if __name__ == "__main__":
     unittest.main()

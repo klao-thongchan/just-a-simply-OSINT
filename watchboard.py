@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import curses
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -11,6 +12,7 @@ import queue
 import re
 import select
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -49,6 +51,7 @@ MACRO_CACHE_TTL = timedelta(hours=6)
 JOB_TIMEOUT_SECS = 30.0
 
 # IPS-friendly palettes on true black (xterm color 16 = #000000), all rendered with A_DIM.
+BRIGHTNESS_ORDER: tuple[str, ...] = ("low", "ultra", "normal")
 BRIGHTNESS_PALETTES = {
     "low": {
         "bg": 16,
@@ -85,6 +88,93 @@ BRIGHTNESS_PALETTES = {
 
 def _fixture_scenario() -> str | None:
     return os.environ.get("SOSINT_FIXTURE", "").strip() or None
+
+
+_MACOS_ENTER_FULLSCREEN_SCRIPT = """
+tell application "System Events"
+    set frontApp to first application process whose frontmost is true
+    set appName to name of frontApp
+    if (count of windows of frontApp) > 0 then
+        set isFull to value of attribute "AXFullScreen" of window 1 of frontApp
+        if isFull is false then
+            set value of attribute "AXFullScreen" of window 1 of frontApp to true
+            return "entered:" & appName
+        end if
+    end if
+    return "unchanged"
+end tell
+""".strip()
+
+_MACOS_EXIT_FULLSCREEN_SCRIPT = """
+on run argv
+    set targetApp to item 1 of argv
+    tell application "System Events"
+        if exists application process targetApp then
+            set proc to application process targetApp
+            if (count of windows of proc) > 0 then
+                set isFull to value of attribute "AXFullScreen" of window 1 of proc
+                if isFull is true then
+                    set value of attribute "AXFullScreen" of window 1 of proc to false
+                    return "exited"
+                end if
+            end if
+        end if
+        return "unchanged"
+    end tell
+end run
+""".strip()
+
+
+def _run_macos_fullscreen_script(
+    script: str, *args: str, timeout: float = 2.0
+) -> subprocess.CompletedProcess[str] | None:
+    cmd = ["/usr/bin/osascript", "-e", script, *args]
+    try:
+        return subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=timeout,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _should_auto_fullscreen() -> bool:
+    if sys.platform != "darwin":
+        return False
+    if _fixture_scenario() is not None:
+        return False
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+        return False
+    return True
+
+
+def _enter_macos_fullscreen() -> str | None:
+    res = _run_macos_fullscreen_script(_MACOS_ENTER_FULLSCREEN_SCRIPT)
+    if res is None or res.returncode != 0:
+        return None
+    out = res.stdout.strip()
+    if out.startswith("entered:"):
+        app_name = out.split(":", 1)[1].strip()
+        return app_name or None
+    return None
+
+
+def _exit_macos_fullscreen(app_name: str) -> bool:
+    res = _run_macos_fullscreen_script(_MACOS_EXIT_FULLSCREEN_SCRIPT, app_name)
+    return bool(res is not None and res.returncode == 0 and res.stdout.strip() == "exited")
+
+
+@contextlib.contextmanager
+def _macos_fullscreen_guard(*, enabled: bool = True):
+    entered_app = _enter_macos_fullscreen() if (enabled and _should_auto_fullscreen()) else None
+    try:
+        yield entered_app
+    finally:
+        if entered_app is not None:
+            _exit_macos_fullscreen(entered_app)
 
 
 def _resolve_vault(args) -> tuple[str | None, bool]:
@@ -281,6 +371,14 @@ def _spawn_job(key: str, fn, output: queue.SimpleQueue, wake_fd: int | None = No
         _wake(wake_fd)
 
     threading.Thread(target=runner, daemon=True).start()
+
+
+def _next_brightness(current: str) -> str:
+    try:
+        idx = BRIGHTNESS_ORDER.index(current)
+    except ValueError:
+        return BRIGHTNESS_ORDER[0]
+    return BRIGHTNESS_ORDER[(idx + 1) % len(BRIGHTNESS_ORDER)]
 
 
 def _init_styles(screen, brightness: str = "low") -> dict[str, int]:
@@ -523,6 +621,12 @@ def fullscreen(screen, args) -> None:
                                 launch(spec.key, fn)
                                 if spec.retry_if_missing_on_next:
                                     state.syncing = True
+                    elif key == "\t":
+                        brightness = _next_brightness(brightness)
+                        styles = _init_styles(screen, brightness=brightness)
+                        screen.clearok(True)
+                        last_frame = None
+                        dirty = True
                     elif key == "\x04":
                         return
                     elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
@@ -597,7 +701,7 @@ def main() -> None:
     parser.add_argument("--no-vault", action="store_true", help="Disable Obsidian vault reading")
     parser.add_argument(
         "--brightness",
-        choices=("low", "ultra", "normal"),
+        choices=BRIGHTNESS_ORDER,
         default="low",
         help="IPS display brightness preset (default: low)",
     )
@@ -620,7 +724,8 @@ def main() -> None:
     if not (os.isatty(0) and os.isatty(1)):
         parser.error("interactive terminal required; use --once for plain output")
     try:
-        curses.wrapper(fullscreen, args)
+        with _macos_fullscreen_guard(enabled=fixture is None):
+            curses.wrapper(fullscreen, args)
     except KeyboardInterrupt:
         pass
 
