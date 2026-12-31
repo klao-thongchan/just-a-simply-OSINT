@@ -36,6 +36,10 @@ class TestPtyLifecycle(unittest.TestCase):
         result = run_pty_session(scenario="full", size=(60, 210), keys="\t\t\t/quit\r")
         self.assertEqual(check_pty_result(result), [], result)
 
+    def test_pty_hidden_command_toggles_cleanly(self):
+        result = run_pty_session(scenario="full", size=(60, 210), keys="/hidden\rhidden\r/quit\r")
+        self.assertEqual(check_pty_result(result), [], result)
+
     def test_pty_idle_cpu_stays_minimal(self):
         result = run_pty_session(
             scenario="full",

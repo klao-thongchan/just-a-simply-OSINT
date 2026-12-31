@@ -21,4 +21,4 @@ Folders Daily(500) · Notes(400) · Archive(334)
 Tasks   [ ] Example task A                                                
                                                                           
 WORLD RESEARCH PULSE                                                      
-/exit  /quit  /refresh  /next                          next sync 16:15 ICT
+/exit  /quit  /refresh  /next  /hidden                 next sync 16:15 ICT

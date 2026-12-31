@@ -21,4 +21,4 @@ Pass --vault <path> to enable read-only view.
                                                                           
 WORLD RESEARCH PULSE                                                      
 [WIKI]  412k  Example Topic 0                                             
-/exit  /quit  /refresh  /next                          next sync 16:15 ICT
+/exit  /quit  /refresh  /next  /hidden                 next sync 16:15 ICT

@@ -635,5 +635,71 @@ class TestMacosFullscreen(unittest.TestCase):
         self.assertEqual(watchboard._next_brightness("unknown"), "low")
 
 
+class TestHiddenMode(unittest.TestCase):
+    def test_hidden_redacts_sensitive_fields_and_preserves_public_data(self):
+        from tools import fixtures
+
+        state = fixtures.build_state("full")
+        sensitive = (
+            "2001:db8:1234:5678::1",
+            "AS64512",
+            "Example ISP",
+            "Example City",
+            "192.0.2.103",
+            "192.0.2.1",
+            "192.0.2.53",
+            "198.51.100.53",
+            ":5000",
+            ":8080",
+            "Example OS · arm64 · 8c",
+            "Example Vault",
+            "Daily",
+            "Example task A",
+            "Example Note 1",
+            "Note 1",
+        )
+        visible_text = "\n".join(render_grid_text(state, 60, 210))
+        for token in sensitive:
+            self.assertIn(token, visible_text, f"expected synthetic token {token!r} when unhidden")
+
+        state.hidden = True
+        hidden_lines = render_grid_text(state, 60, 210)
+        hidden_grid = "\n".join(hidden_lines)
+        hidden_plain = render_plain(state)
+
+        for rendered_name, rendered in (("grid", hidden_grid), ("plain", hidden_plain)):
+            for token in sensitive:
+                self.assertNotIn(token, rendered, f"sensitive token {token!r} leaked in {rendered_name}")
+            self.assertIn("[hidden]", rendered, rendered_name)
+            self.assertIn("HIDDEN", rendered, rendered_name)
+            for public_token in ("1.1.1.1", "8.8.8.8", "9.9.9.9", "PM2.5", "FX vs THB", "HACKER NEWS", "Local gateway running"):
+                self.assertIn(public_token, rendered, f"missing public token {public_token!r} in {rendered_name}")
+
+        for line in hidden_lines:
+            self.assertLessEqual(display_width(line), 209, line)
+
+    def test_hidden_keeps_stale_tag_and_redacts_missing_vault_name(self):
+        from tools import fixtures
+
+        state = fixtures.build_state("stale-after-valid")
+        state.hidden = True
+        obs_hdr = next(line for line in render_grid_text(state, 60, 210) if "OBSIDIAN VAULT" in line)
+        self.assertIn("STALE", obs_hdr)
+
+        missing = fixtures.build_state("full")
+        missing.hidden = True
+        missing.obsidian = PanelState(
+            data=feeds.ObsidianSummary(
+                "SecretVaultName", "/tmp/secret", 0, (0,) * 7, (), (), "", "", "", status="missing"
+            ),
+            updated_at=missing.now,
+            failed=False,
+            checking=False,
+        )
+        plain = render_plain(missing)
+        self.assertNotIn("SecretVaultName", plain)
+        self.assertIn("Vault directory not found: [hidden]", plain)
+
+
 if __name__ == "__main__":
     unittest.main()

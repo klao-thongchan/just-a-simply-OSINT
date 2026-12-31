@@ -27,6 +27,7 @@ from feeds import (
 )
 
 SPARK_BLOCKS = "▁▂▃▄▅▆▇█"
+HIDDEN_TEXT = "[hidden]"
 try:
     TZ_TYO = ZoneInfo("Asia/Tokyo")
     TZ_NYC = ZoneInfo("America/New_York")
@@ -55,6 +56,7 @@ class WatchboardState:
     now: datetime
     cycle: int = 0
     syncing: bool = False
+    hidden: bool = False
     next_sync: datetime | None = None
     air: PanelState[Reading] = field(default_factory=PanelState)
     air_stations: tuple[tuple[str, str, float], ...] = ()
@@ -397,64 +399,80 @@ def _build_obsidian_panel(state: WatchboardState, content_w: int, content_h: int
         lines.append(_line("Run with --vault /path/to/vault (read-only).", "muted"))
         return ("OBSIDIAN VAULT · READ-ONLY", "NONE", "muted", lines)
     if data.status == "missing":
-        lines.append(_line(f"Vault directory not found: {data.vault_name}", "warn"))
+        missing_name = HIDDEN_TEXT if state.hidden else data.vault_name
+        lines.append(_line(f"Vault directory not found: {missing_name}", "warn"))
         return ("OBSIDIAN VAULT · READ-ONLY", "MISSING", "warn", lines)
 
     sp = sparkline(data.activity_7d, width=7)
     mod_meta = ""
     if data.modified_7d or data.modified_30d:
         mod_meta = f" · 7d:{data.modified_7d} 30d:{data.modified_30d}"
+    vault_label = HIDDEN_TEXT if state.hidden else data.vault_name
     lines.append([
         ("Vault   ", "muted"),
-        (f"{data.vault_name} · {data.total_notes} notes", "dim"),
+        (f"{vault_label} · {data.total_notes} notes", "dim"),
         (" · ", "muted"),
         (sp, "spark"),
         (mod_meta, "muted"),
     ])
 
     if data.top_folders and len(lines) < content_h:
-        f_txt = " · ".join(f"{name}({cnt})" for name, cnt in data.top_folders)
-        lines.append([("Folders ", "muted"), (f_txt, "dim")])
+        if state.hidden:
+            lines.append([("Folders ", "muted"), (HIDDEN_TEXT, "muted")])
+        else:
+            f_txt = " · ".join(f"{name}({cnt})" for name, cnt in data.top_folders)
+            lines.append([("Folders ", "muted"), (f_txt, "dim")])
 
     if data.tasks and len(lines) < content_h:
-        max_tasks = 2 if content_h <= 10 else 4
-        lines.append([("Tasks   ", "muted"), (f"[ ] {data.tasks[0]}", "dim")])
-        for task in data.tasks[1:max_tasks]:
-            if len(lines) >= content_h:
-                break
-            lines.append([("        ", "dim"), (f"[ ] {task}", "dim")])
+        if state.hidden:
+            lines.append([("Tasks   ", "muted"), (HIDDEN_TEXT, "muted")])
+        else:
+            max_tasks = 2 if content_h <= 10 else 4
+            lines.append([("Tasks   ", "muted"), (f"[ ] {data.tasks[0]}", "dim")])
+            for task in data.tasks[1:max_tasks]:
+                if len(lines) >= content_h:
+                    break
+                lines.append([("        ", "dim"), (f"[ ] {task}", "dim")])
     elif len(lines) < content_h:
         lines.append([("Tasks   ", "muted"), ("No open checkboxes in recent notes", "muted")])
 
     if data.resurfaced_title and len(lines) + 2 <= content_h:
         lines.append(_line(""))
-        lines.append([
-            ("Note    ", "muted"),
-            (data.resurfaced_title, "title"),
-            (f"  ({data.resurfaced_age})", "muted"),
-        ])
-        remaining = content_h - len(lines)
-        recent_reserve = min(len(data.recent_notes), 7) + 2 if remaining >= 8 else (
-            min(len(data.recent_notes), 3) + 2 if remaining >= 5 else 0
-        )
-        excerpt_lines = max(1, min(6, remaining - recent_reserve))
-        for wrapped in wrap_width(data.resurfaced_excerpt, max(12, content_w - 8), excerpt_lines):
-            if len(lines) >= content_h:
-                break
-            lines.append([("        ", "dim"), (wrapped, "dim")])
+        if state.hidden:
+            lines.append([("Note    ", "muted"), (HIDDEN_TEXT, "muted")])
+        else:
+            lines.append([
+                ("Note    ", "muted"),
+                (data.resurfaced_title, "title"),
+                (f"  ({data.resurfaced_age})", "muted"),
+            ])
+            remaining = content_h - len(lines)
+            recent_reserve = min(len(data.recent_notes), 7) + 2 if remaining >= 8 else (
+                min(len(data.recent_notes), 3) + 2 if remaining >= 5 else 0
+            )
+            excerpt_lines = max(1, min(6, remaining - recent_reserve))
+            for wrapped in wrap_width(data.resurfaced_excerpt, max(12, content_w - 8), excerpt_lines):
+                if len(lines) >= content_h:
+                    break
+                lines.append([("        ", "dim"), (wrapped, "dim")])
 
     if data.recent_notes and len(lines) + 2 <= content_h:
         lines.append(_line(""))
         lines.append(_line("RECENTLY MODIFIED", "muted"))
-        for title, age in data.recent_notes:
-            if len(lines) >= content_h:
-                break
-            age_col = f"  {age}"
-            t_w = max(8, content_w - 2 - display_width(age_col))
-            lines.append([("  ", "dim"), (pad_width(title, t_w), "dim"), (age_col, "muted")])
+        if state.hidden:
+            lines.append([("  ", "dim"), (HIDDEN_TEXT, "muted")])
+        else:
+            for title, age in data.recent_notes:
+                if len(lines) >= content_h:
+                    break
+                age_col = f"  {age}"
+                t_w = max(8, content_w - 2 - display_width(age_col))
+                lines.append([("  ", "dim"), (pad_width(title, t_w), "dim"), (age_col, "muted")])
 
     if obs.failed:
         return ("OBSIDIAN VAULT · READ-ONLY", "STALE", "warn", lines)
+    if state.hidden:
+        return ("OBSIDIAN VAULT · READ-ONLY", "HIDDEN", "muted", lines)
     return ("OBSIDIAN VAULT · READ-ONLY", "", "border", lines)
 
 
@@ -603,12 +621,17 @@ def _build_network_node_panel(
     lines: list[StyledLine] = []
 
     if eg is not None:
-        org_bits = " · ".join(x for x in (eg.asn, eg.org) if x)
-        loc_bits = ", ".join(x for x in (eg.city, eg.country) if x)
-        lines.append([("Egress  ", "muted"), (eg.ip, "ok")])
-        meta = " · ".join(x for x in (org_bits, loc_bits) if x)
-        if meta and len(lines) < content_h:
-            lines.append([("        ", "dim"), (meta, "muted")])
+        if state.hidden:
+            lines.append([("Egress  ", "muted"), (HIDDEN_TEXT, "muted")])
+            if any((eg.asn, eg.org, eg.city, eg.country)) and len(lines) < content_h:
+                lines.append([("        ", "dim"), (HIDDEN_TEXT, "muted")])
+        else:
+            org_bits = " · ".join(x for x in (eg.asn, eg.org) if x)
+            loc_bits = ", ".join(x for x in (eg.city, eg.country) if x)
+            lines.append([("Egress  ", "muted"), (eg.ip, "ok")])
+            meta = " · ".join(x for x in (org_bits, loc_bits) if x)
+            if meta and len(lines) < content_h:
+                lines.append([("        ", "dim"), (meta, "muted")])
     else:
         msg = "Checking egress IP…" if eg_st.checking else "Egress unavailable"
         lines.append([("Egress  ", "muted"), (msg, "muted" if eg_st.checking else "warn")])
@@ -617,14 +640,24 @@ def _build_network_node_panel(
         vpn_txt = "VPN: UP" if nl.vpn_active else "direct"
         lip = f" ({nl.local_ip})" if nl.local_ip else ""
         if len(lines) < content_h:
-            lines.append([
-                ("Route   ", "muted"),
-                (f"{nl.interface}{lip} · gw {nl.gateway} · ", "dim"),
-                (vpn_txt, "ok" if nl.vpn_active else "muted"),
-            ])
+            if state.hidden:
+                lines.append([
+                    ("Route   ", "muted"),
+                    (f"{HIDDEN_TEXT} · gw {HIDDEN_TEXT} · ", "muted"),
+                    (vpn_txt, "ok" if nl.vpn_active else "muted"),
+                ])
+            else:
+                lines.append([
+                    ("Route   ", "muted"),
+                    (f"{nl.interface}{lip} · gw {nl.gateway} · ", "dim"),
+                    (vpn_txt, "ok" if nl.vpn_active else "muted"),
+                ])
         if len(lines) < content_h:
-            dns_txt = ", ".join(nl.dns_servers) if nl.dns_servers else nl.dns
-            lines.append([("DNS     ", "muted"), (dns_txt, "dim")])
+            if state.hidden:
+                lines.append([("DNS     ", "muted"), (HIDDEN_TEXT, "muted")])
+            else:
+                dns_txt = ", ".join(nl.dns_servers) if nl.dns_servers else nl.dns
+                lines.append([("DNS     ", "muted"), (dns_txt, "dim")])
         if len(lines) < content_h:
             p1 = f"{nl.lat_1111_ms}ms" if nl.lat_1111_ms is not None else "n/a"
             p2 = f"{nl.lat_8888_ms}ms" if nl.lat_8888_ms is not None else "n/a"
@@ -634,7 +667,10 @@ def _build_network_node_panel(
                 (f"1.1.1.1 {p1} · 8.8.8.8 {p2} · 9.9.9.9 {p3}", "dim"),
             ])
         if nl.tcp_listen is not None and nl.tcp_estab is not None and len(lines) < content_h:
-            ports_txt = f"  [{', '.join(nl.listen_ports)}]" if nl.listen_ports else ""
+            if state.hidden:
+                ports_txt = f"  {HIDDEN_TEXT}" if nl.listen_ports else ""
+            else:
+                ports_txt = f"  [{', '.join(nl.listen_ports)}]" if nl.listen_ports else ""
             lines.append([
                 ("Sockets ", "muted"),
                 (f"TCP LISTEN {nl.tcp_listen} · ESTAB {nl.tcp_estab}", "dim"),
@@ -672,8 +708,13 @@ def _build_network_node_panel(
         if host.power_summary and len(lines) < content_h:
             lines.append([("Power   ", "muted"), (host.power_summary, "dim")])
         if host.os_info and len(lines) < content_h:
-            lines.append([("System  ", "muted"), (host.os_info, "muted")])
+            if state.hidden:
+                lines.append([("System  ", "muted"), (HIDDEN_TEXT, "muted")])
+            else:
+                lines.append([("System  ", "muted"), (host.os_info, "muted")])
 
+    if state.hidden and not tag:
+        tag, tag_style = "HIDDEN", "muted"
     return ("NETWORK, EGRESS & LOCAL NODE", tag, tag_style, lines)
 
 
@@ -802,13 +843,15 @@ def render_grid(
     rule_line: StyledLine = [("─" * width, "border")]
 
     # Footer (1 line)
-    left_ftr = f"> {command}" if command else "/exit  /quit  /refresh  /next"
+    left_ftr = f"> {command}" if command else "/exit  /quit  /refresh  /next  /hidden"
     if state.syncing:
         right_ftr = "syncing…"
     elif state.next_sync is not None:
         right_ftr = f"next sync {state.next_sync:%H:%M} ICT"
     else:
         right_ftr = ""
+    if state.hidden:
+        right_ftr = f"{HIDDEN_TEXT} · {right_ftr}" if right_ftr else HIDDEN_TEXT
     ftr_gap = width - display_width(left_ftr) - display_width(right_ftr)
     if right_ftr and ftr_gap >= 2:
         ftr_line: StyledLine = [

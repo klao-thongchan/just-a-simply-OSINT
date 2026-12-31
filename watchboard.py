@@ -47,6 +47,7 @@ from layout import (
 QUIT = {"/exit", "/quit"}
 REFRESH = {"/refresh"}
 NEXT = {"/next"}
+HIDDEN = {"/hidden", "hidden"}
 MACRO_CACHE_TTL = timedelta(hours=6)
 JOB_TIMEOUT_SECS = 30.0
 
@@ -594,6 +595,8 @@ def fullscreen(screen, args) -> None:
                             return
                         if cmd in REFRESH:
                             start_full_refresh(force=True)
+                        elif cmd in HIDDEN:
+                            state.hidden = not state.hidden
                         elif cmd in NEXT:
                             state.cycle += 1
                             ctx = FeedContext(args.station, vault_path, vault_disabled, state.cycle, VERSION)

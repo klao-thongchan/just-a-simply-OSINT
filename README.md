@@ -1,6 +1,6 @@
-# just-a-simply-OSINT v0.4.0
+# just-a-simply-OSINT v0.5.0
 
-![Version](https://img.shields.io/badge/version-0.4.0-informational)
+![Version](https://img.shields.io/badge/version-0.5.0-informational)
 
 A quiet, read-only, IPS-friendly Bangkok terminal watchboard — no Python dependencies, API keys, accounts, or AI calls.
 
@@ -70,6 +70,7 @@ Interactive commands (type and press Enter):
 - `/exit` or `/quit` — restore the terminal and return to the shell (`Ctrl+C` / `Ctrl+D` also exit)
 - `/refresh` — trigger an immediate full refresh (bypasses 6h macro cache)
 - `/next` — rotate the resurfaced Obsidian note, On This Day entries, and reference cards
+- `/hidden` (or `hidden`) — toggle `[hidden]` redaction of sensitive data (egress IP/ASN/org, local IP/gateway/DNS, listening ports, system info, and Obsidian vault names/notes/tasks) for safe screenshots
 - `Tab` — cycle brightness preset live (`low` → `ultra` → `normal`)
 
 On macOS, launching `./sOSINT` interactively automatically enters native fullscreen and restores the window on `/exit`, `/quit`, `Ctrl+C`, or `Ctrl+D` (requires macOS Accessibility permission for your terminal app; skipped for `--once`, SSH sessions, or if already fullscreen).
@@ -105,6 +106,23 @@ python3 -m unittest discover -s tests -v
 ./bump-version patch --dry-run
 ./bump-version minor --tag  # bump, commit, and create annotated git tag
 ```
+
+## Changelog
+
+### v0.5.0 (2026-12-31)
+- Added `/hidden` (or `hidden`) interactive command to toggle `[hidden]` redaction of sensitive network, host, and Obsidian vault data for safe screenshots.
+
+### v0.4.0 (2026-12-29)
+- Added automatic macOS native fullscreen on interactive launch and automatic restore on exit (`/exit`, `/quit`, `Ctrl+C`, `Ctrl+D`).
+- Added `Tab` key to cycle IPS brightness presets live (`low` → `ultra` → `normal`).
+
+### v0.2.0 (2026-12-21 – 2026-12-24)
+- Expanded to a responsive 6-panel Bangkok OSINT watchboard with an event-driven `select()` + self-pipe loop for minimal idle CPU.
+- Added `--brightness low|ultra|normal` presets, read-only Obsidian vault panel, ECB FX & World Bank macro stats, Wikipedia/Hacker News pulse, network/egress/host telemetry, and Knowledge & Reference cards.
+- Added static AST checks (`tools/check.py`), offline synthetic fixtures, 24 golden frames, PTY lifecycle tests, `./verify`, and synthetic dashboard previews.
+
+### v0.1.0 (2026-12-20 – 2026-12-21)
+- Initial read-only Bangkok terminal watchboard (`sOSINT` launcher, Air4Thai PM2.5 with Open-Meteo/CAMS Global fallback, local macOS Hermes `launchctl` status, and `VERSION` / `bump-version` tooling).
 
 ## Notes
 
